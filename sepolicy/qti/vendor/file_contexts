@@ -104,6 +104,9 @@
 # IFAA
 /(vendor|system/vendor)/bin/hw/vendor\.zui\.hardware\.ifaa@1\.0-service    u:object_r:hal_ifaa_default_exec:s0
 
+# KeyMint
+/vendor/bin/KmSetDeviceIds    u:object_r:vendor_kmsetdeviceids_exec:s0
+
 # Motobox
 /vendor/bin/motobox    u:object_r:vendor_motobox_exec:s0
 
