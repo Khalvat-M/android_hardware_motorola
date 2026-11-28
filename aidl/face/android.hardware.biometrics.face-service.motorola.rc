@@ -3,3 +3,15 @@ service vendor.face-hal-motorola /vendor/bin/hw/android.hardware.biometrics.face
     user system
     group system
     oneshot
+
+# The ArcSoft FaceID prove-out on its own, started on demand so it can be
+# repeated without a reboot:
+#   adb root && adb shell setprop ctl.start vendor.face-arcprobe-motorola
+# Every run logs under the face-motorola-arcfi tag; the service exits when the
+# probe is done. `disabled` keeps it out of the boot path.
+service vendor.face-arcprobe-motorola /vendor/bin/hw/android.hardware.biometrics.face-service.motorola --probe
+    class hal
+    user system
+    group system
+    oneshot
+    disabled

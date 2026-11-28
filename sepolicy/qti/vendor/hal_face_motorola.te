@@ -16,10 +16,25 @@ init_daemon_domain(hal_face_motorola)
 #     hwbinder_use() and hwservicemanager_prop read access from
 #     halclientdomain.te and halserverdomain.te, so no HwBinder rule is needed
 #     here.
-#   * The engine binary itself is labelled vendor_biometricsface_exec in this
-#     directory's file_contexts. The templates under
+#   * The engine binary itself is labelled vendor_biometricsface_exec in the
+#     sibling vendor-face-engine/file_contexts, which SEPolicy.mk adds only on
+#     platforms whose QTI policy defines that type. The templates under
 #     /data/vendor_de/<user>/facedata are labelled face_vendor_data_file and
 #     granted to the hal_face attribute, and this HAL only passes the path to
 #     the vendor engine, so it needs no data rules of its own.
 hal_server_domain(hal_face_motorola, hal_face)
 hal_client_domain(hal_face_motorola, hal_face)
+
+# The ArcSoft prove-out does not touch the camera. camera2ndk_vendor resolves
+# android.frameworks.cameraservice.service.ICameraService/default, which belongs
+# to cameraserver, not to the camera provider: a vendor binary resolves
+# AServiceManager_* through /dev/vndbinder and so never sees that instance, and
+# cameraserver's policy has no binder_call() into any vendor domain, so its
+# ICameraDeviceCallback transactions could not come back into this domain
+# either. hal_client_domain(hal_face_motorola, hal_camera)
+# would cover a client of android.hardware.camera.provider.ICameraProvider (the
+# provider instance is labelled hal_camera_service, and hal_camera.te already
+# grants the provider-to-client direction), but that needs a provider level
+# buffer and capture result client, so the probe runs on a synthetic frame. A
+# face HAL must never hold camera_device itself - the neverallow in hal_camera.te
+# reserves that for hal_camera_server.

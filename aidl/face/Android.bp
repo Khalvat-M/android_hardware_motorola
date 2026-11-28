@@ -10,7 +10,11 @@ cc_binary {
     vendor: true,
     relative_install_path: "hw",
     cpp_std: "gnu++20",
+    // The generated face AIDL headers include <android/native_window_aidl.h>,
+    // which the LLNDK libnativewindow does not export to a vendor module.
+    header_libs: ["libnativewindow_headers"],
     srcs: [
+        "ArcFiProbe.cpp",
         "Face.cpp",
         "HidlFace.cpp",
         "Session.cpp",
@@ -24,8 +28,14 @@ cc_binary {
         "android.hardware.biometrics.face@1.0",
         "libbase",
         "libbinder_ndk",
+        "libdl",
         "libhidlbase",
         "liblog",
+        // Required by the generated FaceEnrollOptions code, whose Surface
+        // field is aidl::android::hardware::NativeWindow: its inline parcel
+        // helpers call the LLNDK ANativeWindow_readFromParcel/writeToParcel.
+        // Not a leftover of the dropped capture path - keep it.
+        "libnativewindow",
         "libutils",
     ],
 }
