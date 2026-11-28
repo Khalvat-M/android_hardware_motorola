@@ -146,15 +146,9 @@
 # Face HAL (AIDL front-end for the vendor face engine)
 /(vendor|system/vendor)/bin/hw/android\.hardware\.biometrics\.face-service\.motorola    u:object_r:hal_face_motorola_exec:s0
 
-# Vendor face engine (Qualcomm Face3D HIDL shim). QTI labels the unsuffixed
-# ...face@1.0-service name in qva/vendor/{lahaina,taro,...}/file_contexts, which
-# does not match Motorola's ...-service.faceauth binary, so without this entry
-# the engine stays vendor_file, init has no domain transition for it and its
-# hwservice is never registered. vendor_biometricsface_exec is defined for every
-# TARGET_BOARD_PLATFORM that includes this directory (lahaina, taro, kalama,
-# canoe), and that domain already carries the tee, adsprpc and dmabuf access the
-# engine needs.
-/(vendor|system/vendor)/bin/hw/android\.hardware\.biometrics\.face@1\.0-service\.faceauth    u:object_r:vendor_biometricsface_exec:s0
+# The vendor face engine's label is in ../vendor-face-engine/: it uses QTI's
+# vendor_biometricsface_exec, a type that does not exist on every platform that
+# includes this directory, so it cannot live here unconditionally.
 
 # Tetras AIDL face HAL (vantage). The AIDL labels in system/sepolicy only
 # cover the .example and .default names, so this instance would otherwise stay
