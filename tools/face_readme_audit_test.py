@@ -35,20 +35,43 @@ DEVICES = {
     },
 }
 
+ISV = "android.hardware.biometrics.face-service.face-isv"
+SHIM = "android.hardware.biometrics.face@1.0-service.faceauth"
+
+UNTARGETED = (
+    "\n### Dumps with a face engine this repository does not target\n"
+    "\n"
+    "* the shim, `face@1.0-service.faceauth`: `corfur`.\n"
+)
+
 
 class AuditTest(unittest.TestCase):
-    def audit(self, row: str) -> list[str]:
+    def audit(
+        self,
+        row: str,
+        face_services: dict[str, list[str]] | None = None,
+        extra: str = "",
+    ) -> list[str]:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             readme = root / "README.md"
             evidence = root / "evidence.json"
-            readme.write_text(HEADER + row + "\n")
-            evidence.write_text(json.dumps({"devices": DEVICES}))
+            readme.write_text(HEADER + row + "\n" + extra)
+            evidence.write_text(
+                json.dumps(
+                    {
+                        "devices": DEVICES,
+                        "face_services": face_services or {},
+                    }
+                )
+            )
             return face_readme_audit.audit(readme, evidence)
 
     def test_face_isv_without_aidl_label_fails(self):
         failures = self.audit(
-            "| motorola signature | vantage | `face-service.face-isv` | none |"
+            "| motorola signature | vantage "
+            "| `face-service.face-isv` | none |",
+            {"vantage": [ISV]},
         )
         self.assertEqual(len(failures), 1, failures)
         self.assertIn("no (AIDL N) label", failures[0])
@@ -56,28 +79,80 @@ class AuditTest(unittest.TestCase):
     def test_face_isv_with_matching_aidl_label_passes(self):
         failures = self.audit(
             "| motorola signature | vantage "
-            "| `face-service.face-isv` (AIDL 4) | none |"
+            "| `face-service.face-isv` (AIDL 4) | none |",
+            {"vantage": [ISV]},
         )
         self.assertEqual(failures, [])
 
     def test_face_isv_with_wrong_aidl_label_fails(self):
         failures = self.audit(
             "| motorola signature | vantage "
-            "| `face-service.face-isv` (AIDL 1) | none |"
+            "| `face-service.face-isv` (AIDL 1) | none |",
+            {"vantage": [ISV]},
         )
         self.assertEqual(len(failures), 1, failures)
         self.assertIn("dump says 4", failures[0])
 
     def test_hidl_row_without_aidl_label_passes(self):
-        failures = self.audit("| moto g200 5G | xpeng | none | none |")
+        failures = self.audit(
+            "| moto g200 5G | xpeng | none | none |",
+            {"xpeng": []},
+        )
         self.assertEqual(failures, [])
 
     def test_wrong_model_fails(self):
-        failures = self.audit(
-            "| moto edge 30 | xpeng | none | none |"
-        )
+        failures = self.audit("| moto edge 30 | xpeng | none | none |")
         self.assertEqual(len(failures), 1, failures)
         self.assertIn("does not match dump models", failures[0])
+
+    def test_service_absent_from_dump_fails(self):
+        failures = self.audit(
+            "| motorola signature | vantage "
+            "| `face-service.face-isv` (AIDL 4) | none |",
+            {"vantage": [SHIM]},
+        )
+        self.assertTrue(
+            any("README service" in failure for failure in failures), failures
+        )
+
+    def test_service_in_dump_but_row_says_none_fails(self):
+        failures = self.audit(
+            "| moto g200 5G | xpeng | none in either Android 12 dump | none |",
+            {"xpeng": [SHIM]},
+        )
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("does not mention it", failures[0])
+
+    def test_service_in_dump_but_row_is_silent_fails(self):
+        failures = self.audit("| moto g200 5G | xpeng | | none |", {"xpeng": [SHIM]})
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("does not mention it", failures[0])
+
+    def test_untabulated_dump_fails(self):
+        failures = self.audit(
+            "| moto g200 5G | xpeng | none | none |",
+            {"xpeng": [], "corfur": [SHIM]},
+        )
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("corfur", failures[0])
+        self.assertIn("no row", failures[0])
+
+    def test_untargeted_dump_passes(self):
+        failures = self.audit(
+            "| moto g200 5G | xpeng | none | none |",
+            {"xpeng": [], "corfur": [SHIM]},
+            UNTARGETED,
+        )
+        self.assertEqual(failures, [])
+
+    def test_untargeted_codename_without_dump_fails(self):
+        failures = self.audit(
+            "| moto g200 5G | xpeng | none | none |",
+            {"xpeng": []},
+            UNTARGETED,
+        )
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("no dump ships a face service", failures[0])
 
 
 if __name__ == "__main__":
