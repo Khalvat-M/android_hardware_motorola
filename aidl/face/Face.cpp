@@ -31,6 +31,11 @@ bool Face::init() {
         if (mHal->connect()) return true;
         std::this_thread::sleep_for(kConnectInterval);
     }
+
+    // No HIDL engine, so this is a device without a face service (rtwo, hiphi,
+    // xpeng). The ArcSoft FaceID prove-out is not run here: it is a separate
+    // oneshot service, so it can be repeated from adb without a reboot:
+    //   adb root && adb shell setprop ctl.start vendor.face-arcprobe-motorola
     return false;
 }
 
