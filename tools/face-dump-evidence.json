@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-28T17:51:22Z",
+  "generated_at": "2026-11-28T20:50:18Z",
   "source": "https://dumps.tadiphone.dev/dumps/motorola",
   "devices": {
     "avatrn": {
@@ -248,6 +248,9 @@
     "pnangn": [
       "android.hardware.biometrics.face@1.0-service.faceauth"
     ],
+    "pokerp": [
+      "vendor.tinno.hardware.faceunlock@1.0-service"
+    ],
     "rhodec": [
       "android.hardware.biometrics.face@1.0-service.faceauth"
     ],
@@ -333,7 +336,10 @@
       "libface3d_dev.so"
     ],
     "burton": [],
-    "cancun": [],
+    "cancun": [
+      "libfaceid_ca.so",
+      "libsprdfaceid.so"
+    ],
     "cancunf": [],
     "capri": [],
     "caprip": [],
@@ -360,7 +366,10 @@
     ],
     "cypfq": [],
     "cyprus": [],
-    "cyprus64": [],
+    "cyprus64": [
+      "libfaceid_ca.so",
+      "libsprdfaceid.so"
+    ],
     "deen": [],
     "deen_sprout": [],
     "def": [],
@@ -400,8 +409,12 @@
     "hannah": [],
     "hanoip": [],
     "harpia": [],
-    "hawaiip": [],
-    "hawaiipl": [],
+    "hawaiip": [
+      "libarcsoft_faceid.so"
+    ],
+    "hawaiipl": [
+      "libarcsoft_faceid.so"
+    ],
     "hawao": [],
     "hiphi": [
       "libFace3DTA.so",
@@ -415,7 +428,9 @@
     ],
     "ibiza": [],
     "james": [],
-    "java": [],
+    "java": [
+      "libarcsoft_faceid.so"
+    ],
     "jeter": [],
     "kane": [],
     "kane_sprout": [],
@@ -438,7 +453,10 @@
     ],
     "liber": [],
     "lima": [],
-    "lion": [],
+    "lion": [
+      "libfaceid_ca.so",
+      "libsprdfaceid.so"
+    ],
     "lisbon": [],
     "lux_uds": [],
     "lynkco": [
@@ -446,7 +464,10 @@
       "libFace3D_hlos.so",
       "libface3d_dev.so"
     ],
-    "m170": [],
+    "m170": [
+      "libfaceid_ca.so",
+      "libsprdfaceid.so"
+    ],
     "malmo": [],
     "malta_64": [],
     "marvel": [
@@ -503,11 +524,17 @@
     "payton": [],
     "payton_sprout": [],
     "penang": [],
-    "penangf": [],
+    "penangf": [
+      "libarcsoft_faceid.so"
+    ],
     "perry": [],
     "pettyl": [],
     "pnangn": [],
-    "pokerp": [],
+    "pokerp": [
+      "libMegviiUnlock.so",
+      "libmegface-new.so",
+      "libmegface.so"
+    ],
     "potter": [],
     "pstar": [],
     "racer": [],
