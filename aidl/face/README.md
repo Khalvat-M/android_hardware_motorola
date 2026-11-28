@@ -74,13 +74,13 @@ is *not* about ArcSoft: ArcSoft is the name of the stock enrollment app
 
 | Device | Codename | Vendor face service | Engine libraries |
 | --- | --- | --- | --- |
-| moto edge 20 | berlin | `face@1.0-service.faceauth` | same Face3D libraries, from `sm7325-common` |
-| moto edge (2021) | berlna | `face@1.0-service.faceauth` | same Face3D libraries, from `sm7325-common` |
+| moto edge 20 | berlin | `face@1.0-service.faceauth` | `libFace3D_hlos.so`, `libFace3DTA.so`, `libface3d_dev.so`, from `sm7325-common` |
+| moto edge (2021) | berlna | `face@1.0-service.faceauth` | `libFace3D_hlos.so`, `libFace3DTA.so`, `libface3d_dev.so`, from `sm7325-common` |
 | moto edge 30 | dubai | `face@1.0-service.faceauth` | `libFace3D_hlos.so`, `libFace3DTA.so`, `libface3d_dev.so`, from `sm7325-common` |
-| moto edge 40 pro | rtwo | none shipped in the RETUS/RETCN dumps | same Face3D libraries, from `sm8550-common` |
-| moto edge 30 pro | hiphi | none in the Android 12/13 dumps | same Face3D libraries and the `face3d` model, own copy |
-| moto edge 30 fusion | tundra | `face@1.0-service.faceauth` | same Face3D libraries, from `sm7325-common` |
-| moto g200 5G | xpeng | none in either Android 12 dump | same Face3D libraries, from `sm7325-common` |
+| moto edge 40 pro | rtwo | none shipped in the RETUS/RETCN dumps | `libFace3D_hlos.so`, `libFace3DTA.so`, `libface3d_dev.so`, from `sm8550-common` |
+| moto edge 30 pro | hiphi | none in the Android 12/13 dumps | `libFace3D_hlos.so`, `libFace3DTA.so`, `libface3d_dev.so` and the `face3d` model, own copy |
+| moto edge 30 fusion | tundra | `face@1.0-service.faceauth` | `libFace3D_hlos.so`, `libFace3DTA.so`, `libface3d_dev.so`, from `sm7325-common` |
+| moto g200 5G | xpeng | none in either Android 12 dump | `libFace3D_hlos.so`, `libFace3DTA.so`, `libface3d_dev.so`, from `sm7325-common` |
 
 `libFace3D_hlos.so` is Qualcomm's Face3D engine
 (`vendor/qcom/proprietary/biometrics/face3d-noship/.../FaceAuthManager_impl.cpp`
@@ -148,14 +148,17 @@ that ship it, so the ArcSoft prove-out below applies to them; `fogos` ships
 
 | Device | Codename | Vendor face service | Engine libraries |
 | --- | --- | --- | --- |
-| motorola edge 50 ultra | ctwo | `face-service.face-isv` (AIDL 3) and a legacy `face@1.0-service.face` | `libFaceUnlock.so` (Tetras.AI / AISV), `TETRASAI` TA |
+| motorola edge 50 ultra | ctwo | `face-service.face-isv` (AIDL 3) and a legacy `face@1.0-service.face` | `libFace3D_hlos.so`, `libFace3DTA.so`, `libface3d_dev.so`, `/vendor/etc/tetras`; `TETRASAI` TA |
 | motorola signature | vantage | `face-service.face-isv` (AIDL 4) | `libFaceUnlock.so`, `/vendor/etc/tetras` |
-| moto g34 5G | fogos | `face@1.0-service.face-isv` (AIDL 1) plus a HIDL `face@1.0-service.faceauth` | no `libFaceUnlock.so` in the dump |
+| moto g34 5G | fogos | `face@1.0-service.face-isv` (AIDL 1) plus a HIDL `face@1.0-service.faceauth` | no Tetras or Face3D engine library in the dump |
 | moto edge 50 fusion | cuscoi | `face-service.face-isv` (AIDL 1) | no Face3D libraries; `face-default_1.xml` declares `IFace/default` |
 | moto edge 2024 | avatrn | `face-service.face-isv` (AIDL 1) | no Face3D libraries; `face-default_1.xml` declares `IFace/default` |
 
-Vantage has no ArcSoft face blobs because its face engine is Tetras.AI; the
-`libarcsoft_*` libraries on that device are camera post-processing only.
+`ctwo` and `vantage` both ship the Tetras AIDL service, but only `vantage`
+ships `libFaceUnlock.so`; `ctwo`'s dump carries the Face3D libraries and
+`/vendor/etc/tetras` instead. Vantage has no ArcSoft face blobs because its face
+engine is Tetras.AI; the `libarcsoft_*` libraries on that device are camera
+post-processing only.
 
 These devices ship an AIDL `IFace` that registers
 `android.hardware.biometrics.face.IFace/default`. Installing this package
