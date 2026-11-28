@@ -105,7 +105,7 @@ therefore finds no HIDL service there and does not register a sensor.
 | moto g82 5G / g71s | rhodep | `face@1.0-service.faceauth` |
 | moto g50 | ibiza | `face@1.0-service.faceauth` |
 | moto g stylus 5G | denver | `face@1.0-service.faceauth` |
-| moto g34 5G | fogos | `face@1.0-service.faceauth` and a Tetras `face-isv` |
+| moto g34 5G | fogos | `face@1.0-service.faceauth` and a Tetras `face@1.0-service.face-isv` (AIDL 1) |
 
 These seven inherit `sm6375-common` and set `TARGET_BOARD_PLATFORM := holi`. The
 HIDL engine is the same 47 KB shim as the sm7325 devices, byte for byte (sha1
