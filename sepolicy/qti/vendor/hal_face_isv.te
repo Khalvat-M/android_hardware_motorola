@@ -1,0 +1,23 @@
+type hal_face_isv, domain;
+type hal_face_isv_exec, exec_type, vendor_file_type, file_type;
+
+init_daemon_domain(hal_face_isv)
+
+# The Tetras HAL is a face HAL server: hal_server_domain() puts it in
+# hal_face_server and grants add/find on hal_face_service, which is what lets
+# its IFace/default instance register. The hal_face attribute also brings
+# binder_use() and the face_vendor_data_file rules with it.
+hal_server_domain(hal_face_isv, hal_face)
+
+# It opens the front camera through camera2ndk_vendor, which talks to the
+# vendor camera provider rather than to /dev/video*, and hands the resulting
+# buffers to gralloc. A face HAL must not hold camera_device itself - the
+# neverallow in hal_camera.te reserves that for hal_camera_server.
+hal_client_domain(hal_face_isv, hal_camera)
+hal_client_domain(hal_face_isv, hal_graphics_allocator)
+
+# The service's rc creates /data/vendor/{.face,tetras_data,tzstorage}, which
+# have no dedicated label in this tree, so let the domain write plain vendor
+# data. Drop this once those paths get a type of their own.
+allow hal_face_isv vendor_data_file:dir create_dir_perms;
+allow hal_face_isv vendor_data_file:file create_file_perms;

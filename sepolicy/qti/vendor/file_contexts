@@ -156,5 +156,10 @@
 # engine needs.
 /(vendor|system/vendor)/bin/hw/android\.hardware\.biometrics\.face@1\.0-service\.faceauth    u:object_r:vendor_biometricsface_exec:s0
 
+# Tetras AIDL face HAL (vantage). The AIDL labels in system/sepolicy only
+# cover the .example and .default names, so this instance would otherwise stay
+# vendor_file with no init transition and never publish IFace/default.
+/(vendor|system/vendor)/bin/hw/android\.hardware\.biometrics\.face-service\.face-isv    u:object_r:hal_face_isv_exec:s0
+
 # Wakeup (Audio Service)
 /sys/devices/platform/soc/soc:qcom,msm-audio-apr/soc:qcom,msm-audio-apr:qcom,q6core-audio/soc:qcom,msm-audio-apr:qcom,q6core-audio:sound/Listen\s[0-9]+\sAudio\sService/wakeup/wakeup[0-9]+(/.*)?    u:object_r:sysfs_wakeup:s0
