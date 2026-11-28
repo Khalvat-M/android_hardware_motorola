@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-28T15:47:15Z",
+  "generated_at": "2026-11-28T17:51:22Z",
   "source": "https://dumps.tadiphone.dev/dumps/motorola",
   "devices": {
     "avatrn": {
@@ -284,6 +284,304 @@
     ],
     "wukong": [
       "android.hardware.biometrics.face-service.face-isv"
+    ]
+  },
+  "face_libraries": {
+    "addison": [],
+    "ahannah": [],
+    "aion": [],
+    "aito": [],
+    "albus": [],
+    "ali": [],
+    "aljeter": [],
+    "arcfox": [
+      "libFace3DTA.so",
+      "libFace3D_hlos.so",
+      "libface3d_dev.so"
+    ],
+    "astro": [],
+    "athene": [],
+    "austin": [],
+    "avatrn": [],
+    "avr": [
+      "libFaceUnlock.so"
+    ],
+    "bali": [],
+    "bangkk": [],
+    "bathena": [],
+    "beckham": [],
+    "berlin": [
+      "libFace3DTA.so",
+      "libFace3D_hlos.so",
+      "libface3d_dev.so"
+    ],
+    "berlna": [
+      "libFace3DTA.so",
+      "libFace3D_hlos.so",
+      "libface3d_dev.so"
+    ],
+    "blackjack_64": [],
+    "blanc": [
+      "libFaceUnlock.so"
+    ],
+    "borag": [],
+    "borago": [],
+    "borneo": [],
+    "bronco": [
+      "libFace3DTA.so",
+      "libFace3D_hlos.so",
+      "libface3d_dev.so"
+    ],
+    "burton": [],
+    "cancun": [],
+    "cancunf": [],
+    "capri": [],
+    "caprip": [],
+    "cebu": [],
+    "cedric": [],
+    "channel": [],
+    "chef": [],
+    "chef_sprout": [],
+    "clark": [],
+    "cofud": [],
+    "coful": [],
+    "condor_umtsds": [],
+    "corfu": [],
+    "corfur": [],
+    "ctwo": [
+      "libFace3DTA.so",
+      "libFace3D_hlos.so",
+      "libface3d_dev.so"
+    ],
+    "cusco": [],
+    "cuscoi": [],
+    "cybert": [
+      "libFaceUnlock.so"
+    ],
+    "cypfq": [],
+    "cyprus": [],
+    "cyprus64": [],
+    "deen": [],
+    "deen_sprout": [],
+    "def": [],
+    "denver": [],
+    "denver_tmp": [],
+    "devon": [],
+    "devonf": [],
+    "devonn": [],
+    "doha": [],
+    "dubai": [
+      "libFace3DTA.so",
+      "libFace3D_hlos.so",
+      "libface3d_dev.so"
+    ],
+    "ellis": [],
+    "eqe": [],
+    "eqs": [
+      "libFace3DTA.so",
+      "libFace3D_hlos.so",
+      "libface3d_dev.so"
+    ],
+    "evert": [],
+    "evolve": [],
+    "falcon_umts": [],
+    "falcon_umtsds": [],
+    "fiji": [],
+    "fogos": [],
+    "foles": [],
+    "genevn": [],
+    "ginna": [],
+    "gmp": [],
+    "gnevan": [],
+    "griffin": [],
+    "guam": [],
+    "guamna": [],
+    "guamp": [],
+    "hannah": [],
+    "hanoip": [],
+    "harpia": [],
+    "hawaiip": [],
+    "hawaiipl": [],
+    "hawao": [],
+    "hiphi": [
+      "libFace3DTA.so",
+      "libFace3D_hlos.so",
+      "libface3d_dev.so"
+    ],
+    "hiphic": [
+      "libFace3DTA.so",
+      "libFace3D_hlos.so",
+      "libface3d_dev.so"
+    ],
+    "ibiza": [],
+    "james": [],
+    "java": [],
+    "jeter": [],
+    "kane": [],
+    "kane_sprout": [],
+    "kansas": [
+      "libFaceUnlock.so"
+    ],
+    "kiev": [],
+    "kievv": [],
+    "kinzie": [],
+    "kyoto": [],
+    "lagos": [],
+    "lake": [],
+    "lamu": [],
+    "lamuc": [],
+    "leap": [
+      "libFaceUnlock.so"
+    ],
+    "lhotse": [
+      "libFaceUnlock.so"
+    ],
+    "liber": [],
+    "lima": [],
+    "lion": [],
+    "lisbon": [],
+    "lux_uds": [],
+    "lynkco": [
+      "libFace3DTA.so",
+      "libFace3D_hlos.so",
+      "libface3d_dev.so"
+    ],
+    "m170": [],
+    "malmo": [],
+    "malta_64": [],
+    "marvel": [
+      "libFaceUnlock.so"
+    ],
+    "masera": [
+      "libFaceUnlock.so"
+    ],
+    "merc": [
+      "libFaceUnlock.so"
+    ],
+    "merlin": [],
+    "messi": [],
+    "miami": [],
+    "milan": [],
+    "milanf": [],
+    "minsk": [],
+    "montana": [],
+    "mototabg70": [],
+    "msi": [],
+    "mumba": [
+      "libFaceUnlock.so"
+    ],
+    "nairo": [],
+    "namath": [],
+    "naples": [
+      "libFaceUnlock.so"
+    ],
+    "nash": [],
+    "nevada": [
+      "libFaceUnlock.so"
+    ],
+    "nio": [],
+    "nora": [],
+    "nora_8917": [],
+    "ocean": [],
+    "ocean_32": [],
+    "odessa": [],
+    "olson": [],
+    "oneli": [
+      "libFace3DTA.so",
+      "libFace3D_hlos.so",
+      "libface3d_dev.so"
+    ],
+    "osprey_ud2": [],
+    "owens": [],
+    "p11_lte": [],
+    "panell_d": [],
+    "panell_dl": [],
+    "parker": [],
+    "paros": [
+      "libFaceUnlock.so"
+    ],
+    "payton": [],
+    "payton_sprout": [],
+    "penang": [],
+    "penangf": [],
+    "perry": [],
+    "pettyl": [],
+    "pnangn": [],
+    "pokerp": [],
+    "potter": [],
+    "pstar": [],
+    "racer": [],
+    "rav": [],
+    "rhannah": [],
+    "rhode": [],
+    "rhodec": [],
+    "rhodei": [],
+    "rhodep": [],
+    "river": [],
+    "rjames": [],
+    "rjames_go": [],
+    "roadstr": [
+      "libFaceUnlock.so"
+    ],
+    "robusta": [],
+    "rtwo": [
+      "libFace3DTA.so",
+      "libFace3D_hlos.so",
+      "libface3d_dev.so"
+    ],
+    "saipan": [],
+    "sanders": [],
+    "scout": [
+      "libFaceUnlock.so"
+    ],
+    "smith": [],
+    "sofia": [],
+    "sofiap": [],
+    "sofiap_sprout": [],
+    "sofiar": [],
+    "stkhlm": [
+      "libFaceUnlock.so"
+    ],
+    "surfna": [],
+    "surnia_uds": [],
+    "sydnyl": [
+      "libFaceUnlock.so"
+    ],
+    "taido_row": [],
+    "taipei": [],
+    "tb8185p3_64": [],
+    "tb8789p1_64": [],
+    "tesla": [],
+    "tonga": [],
+    "troika": [],
+    "troika_sprout": [],
+    "tundra": [
+      "libFace3DTA.so",
+      "libFace3D_hlos.so",
+      "libface3d_dev.so"
+    ],
+    "vantage": [
+      "libFaceUnlock.so"
+    ],
+    "vegas": [
+      "libFaceUnlock.so"
+    ],
+    "vicky": [],
+    "victara": [],
+    "vienna": [],
+    "watson": [],
+    "wukong": [
+      "libFaceUnlock.so"
+    ],
+    "xpeng": [
+      "libFace3DTA.so",
+      "libFace3D_hlos.so",
+      "libface3d_dev.so"
+    ],
+    "zeekr": [
+      "libFace3DTA.so",
+      "libFace3D_hlos.so",
+      "libface3d_dev.so"
     ]
   }
 }

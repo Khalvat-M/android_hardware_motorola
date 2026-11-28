@@ -37,6 +37,7 @@ DEVICES = {
 
 ISV = "android.hardware.biometrics.face-service.face-isv"
 SHIM = "android.hardware.biometrics.face@1.0-service.faceauth"
+FACE3D = ["libFace3DTA.so", "libFace3D_hlos.so", "libface3d_dev.so"]
 
 UNTARGETED = (
     "\n### Dumps with a face engine this repository does not target\n"
@@ -51,6 +52,7 @@ class AuditTest(unittest.TestCase):
         row: str,
         face_services: dict[str, list[str]] | None = None,
         extra: str = "",
+        face_libraries: dict[str, list[str]] | None = None,
     ) -> list[str]:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -62,6 +64,11 @@ class AuditTest(unittest.TestCase):
                     {
                         "devices": DEVICES,
                         "face_services": face_services or {},
+                        "face_libraries": (
+                            face_libraries
+                            if face_libraries is not None
+                            else {codename: [] for codename in DEVICES}
+                        ),
                     }
                 )
             )
@@ -137,6 +144,38 @@ class AuditTest(unittest.TestCase):
         failures = self.audit("| moto g200 5G | xpeng | | none |", {"xpeng": [SHIM]})
         self.assertEqual(len(failures), 1, failures)
         self.assertIn("does not mention it", failures[0])
+
+    def test_engine_libraries_in_both_directions_pass(self):
+        failures = self.audit(
+            "| motorola signature | vantage | `face-service.face-isv` (AIDL 4) "
+            "| `libFace3DTA.so`, `libFace3D_hlos.so` |",
+            {"vantage": [ISV]},
+            face_libraries={"vantage": ["libFace3DTA.so", "libFace3D_hlos.so"]},
+        )
+        self.assertEqual(failures, [])
+
+    def test_engine_library_absent_from_dump_fails(self):
+        failures = self.audit(
+            "| motorola signature | vantage | `face-service.face-isv` (AIDL 4) "
+            "| `libFaceUnlock.so` |",
+            {"vantage": [ISV]},
+            face_libraries={"vantage": FACE3D},
+        )
+        self.assertTrue(
+            any("README engine library" in failure for failure in failures),
+            failures,
+        )
+
+    def test_engine_library_in_dump_but_cell_silent_fails(self):
+        failures = self.audit(
+            "| motorola signature | vantage | `face-service.face-isv` (AIDL 4) "
+            "| none |",
+            {"vantage": [ISV]},
+            face_libraries={"vantage": FACE3D},
+        )
+        self.assertTrue(
+            any("does not mention it" in failure for failure in failures), failures
+        )
 
     def test_untabulated_dump_fails(self):
         failures = self.audit(

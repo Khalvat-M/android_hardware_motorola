@@ -8,19 +8,22 @@
 The device rows in aidl/face/README.md are easy to let drift when a codename
 is rebranded, a dump moves from HIDL to a different AIDL version, or an engine
 appears in a build the README describes as engine-less.  This script checks the
-model, the vendor face service and the AIDL version of every row against
-tools/face-dump-evidence.json, which is checked in so the normal run needs no
-network access.
+model, the vendor face service, the engine libraries and the AIDL version of
+every row against tools/face-dump-evidence.json, which is checked in so the
+normal run needs no network access.
 
 Refresh the evidence from the public dumps with:
 
     python3 tools/face_readme_audit.py --refresh
 
-The refresh reads the face services of every Motorola dump (about 200, so it
-takes several minutes) and fails when a dump ships a face service that the
-README neither tables nor lists as untargeted.  A row that declares a face-isv
-service must also carry its `(AIDL N)` label, so an AIDL engine cannot be
-listed without its version.
+The refresh reads the face services and engine libraries of every Motorola dump
+(about 200, so it takes several minutes) and fails when a dump ships a face
+service that the README neither tables nor lists as untargeted.  The Vendor
+face service and Engine libraries cells of every row are checked in both
+directions: a name in a cell must be shipped by the dump, and every binary or
+library the dump ships must be named in the cell.  A row that declares a
+face-isv service must also carry its `(AIDL N)` label, so an AIDL engine cannot
+be listed without its version.
 
 The script only reads the README and the evidence file.  It never edits either
 one; a refresh writes the evidence file and then audits the README against it.
@@ -51,6 +54,13 @@ AIDL_RE = re.compile(r"\(AIDL\s+(\d+)\)", re.IGNORECASE)
 SERVICE_RE = re.compile(r"face(?:@1\.0)?-service\.face-isv")
 FACE_SERVICE_RE = re.compile(r"^(?:[\w.]+\.)?face(?:@[\d.]+)?-service[\w.@-]*$")
 PACKAGE_PREFIX_RE = re.compile(r"^(?:\w+\.)+")
+# The engine shared libraries this repository knows: Qualcomm's Face3D stack and
+# the Tetras.AI one.  Camera libraries such as libmmcamera_faceproc.so and
+# libAncFaceDetect.so also carry "face" in their name but are detection stages
+# of the camera pipeline, not the biometric engine.
+ENGINE_LIBRARY_RE = re.compile(
+    r"^lib(?:Face3D_hlos|Face3DTA|face3d_dev|FaceUnlock)\.so$"
+)
 AIDL_MANIFEST_RE = re.compile(r"face-default_(\d+)\.xml")
 AIDL_NDK_RE = re.compile(r"android\.hardware\.biometrics\.face-V(\d+)-ndk")
 AIDL_UNVERSIONED_RE = re.compile(
@@ -137,6 +147,22 @@ def face_services(
         return []
     names = re.findall(r"<a href='[^']*'>([^<]+)</a>", tree)
     return sorted(name for name in names if FACE_SERVICE_RE.match(name))
+
+
+def engine_libraries(
+    root: str, codename: str, branch: str | None, timeout: float
+) -> list[str]:
+    """The face engine shared libraries in a dump's vendor lib directories."""
+    libraries: set[str] = set()
+
+    for directory in ("vendor/lib64/", "vendor/lib/"):
+        tree = fetch(dump_url(root, codename, directory, branch), timeout=timeout)
+        if tree is None:
+            continue
+        names = re.findall(r"<a href='[^']*'>([^<]+)</a>", tree)
+        libraries.update(name for name in names if ENGINE_LIBRARY_RE.match(name))
+
+    return sorted(libraries)
 
 
 def collect_device(
@@ -228,9 +254,12 @@ def dump_codenames(root: str, timeout: float) -> list[str]:
         offset += len(found)
 
 
-def collect_inventory(root: str, timeout: float) -> dict[str, list[str]]:
-    """Map every dump that ships a face service to that service's binaries."""
-    inventory: dict[str, list[str]] = {}
+def collect_inventory(
+    root: str, timeout: float
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """Map every dump to its face service binaries and engine libraries."""
+    services_by_dump: dict[str, list[str]] = {}
+    libraries_by_dump: dict[str, list[str]] = {}
 
     # The dump host rate-limits parallel clients (HTTP 429), so fetch serially.
     for codename in dump_codenames(root, timeout):
@@ -242,9 +271,15 @@ def collect_inventory(root: str, timeout: float) -> dict[str, list[str]]:
             branch = None
         services = face_services(root, codename, branch, timeout)
         if services:
-            inventory[codename] = services
+            services_by_dump[codename] = services
+        libraries_by_dump[codename] = engine_libraries(
+            root, codename, branch, timeout
+        )
 
-    return dict(sorted(inventory.items()))
+    return (
+        dict(sorted(services_by_dump.items())),
+        dict(sorted(libraries_by_dump.items())),
+    )
 
 
 def refresh_evidence(
@@ -263,13 +298,15 @@ def refresh_evidence(
     if errors:
         raise AuditError("refresh failed:\n  " + "\n  ".join(sorted(errors)))
 
+    services_by_dump, libraries_by_dump = collect_inventory(root, timeout)
     evidence = {
         "generated_at": datetime.datetime.now(
             datetime.timezone.utc
         ).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "source": root,
         "devices": dict(sorted(devices.items())),
-        "face_services": collect_inventory(root, timeout),
+        "face_services": services_by_dump,
+        "face_libraries": libraries_by_dump,
     }
     evidence_path.write_text(json.dumps(evidence, indent=2) + "\n")
 
@@ -377,6 +414,36 @@ def service_failures(
     return failures
 
 
+def library_failures(
+    readme: Path, line: str, codename: str, cell: str, dump: list[str]
+) -> list[str]:
+    """Check a row's Engine libraries cell against the dump's libraries."""
+    failures: list[str] = []
+    covered: set[str] = set()
+
+    for token in re.findall(r"`([^`]+)`", cell):
+        # The cell is prose: it also names source trees, model directories and
+        # trustlets in backticks.  Only library names are checked.
+        if not token.endswith(".so"):
+            continue
+        if token in dump:
+            covered.add(token)
+        else:
+            failures.append(
+                f"{readme}:{line}: {codename}: README engine library "
+                f"{token!r} but the dump ships {dump!r}"
+            )
+
+    for name in dump:
+        if name not in covered:
+            failures.append(
+                f"{readme}:{line}: {codename}: dump ships {name} but the "
+                "Engine libraries cell does not mention it"
+            )
+
+    return failures
+
+
 def audit(readme: Path, evidence_path: Path) -> list[str]:
     if not evidence_path.exists():
         return [
@@ -387,6 +454,7 @@ def audit(readme: Path, evidence_path: Path) -> list[str]:
     evidence = json.loads(evidence_path.read_text())
     devices = evidence.get("devices", {})
     services_by_dump = evidence.get("face_services", {})
+    libraries_by_dump = evidence.get("face_libraries", {})
     text = readme.read_text()
     rows = readme_rows(text)
     listed = {row["Codename"] for row in rows}
@@ -438,6 +506,22 @@ def audit(readme: Path, evidence_path: Path) -> list[str]:
                 services_by_dump.get(codename, []),
             )
         )
+
+        if codename not in libraries_by_dump:
+            failures.append(
+                f"{readme}:{line}: {codename}: no engine library evidence; "
+                "refresh the audit"
+            )
+        else:
+            failures.extend(
+                library_failures(
+                    readme,
+                    line,
+                    codename,
+                    row.get("Engine libraries", ""),
+                    libraries_by_dump[codename],
+                )
+            )
 
     for codename in sorted(set(services_by_dump) - listed - set(untargeted)):
         failures.append(
