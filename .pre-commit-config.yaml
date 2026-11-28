@@ -18,3 +18,17 @@ repos:
     hooks:
       - id: pretty-format-kotlin
         args: [--autofix, --ktfmt, --ktfmt-style=kotlinlang]
+  - repo: local
+    hooks:
+      - id: face-readme-audit
+        name: face README dump audit
+        entry: python3 tools/face_readme_audit.py
+        language: system
+        files: ^(aidl/face/README\.md|tools/face-dump-evidence\.json)$
+        pass_filenames: false
+      - id: face-readme-audit-test
+        name: face README audit regression test
+        entry: python3 tools/face_readme_audit_test.py
+        language: system
+        files: ^tools/face_readme_audit(_test)?\.py$
+        pass_filenames: false

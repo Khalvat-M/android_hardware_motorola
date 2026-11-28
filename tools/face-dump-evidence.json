@@ -1,0 +1,132 @@
+{
+  "generated_at": "2026-11-28T12:22:18Z",
+  "source": "https://dumps.tadiphone.dev/dumps/motorola",
+  "devices": {
+    "avatrn": {
+      "branch": "user-16-SUANS32HV-W1-ST33-2f80b-release-keys",
+      "models": [
+        "motorola edge 2024"
+      ],
+      "aidl": 1
+    },
+    "bangkk": {
+      "branch": "user-15-V1TC35H.88-16-c3b1cd-release-keys",
+      "models": [
+        "moto g84 5G"
+      ],
+      "aidl": null
+    },
+    "berlin": {
+      "branch": "user-13-T1RGS33.135-109-9-26-9b56cc-release-keys",
+      "models": [
+        "motorola edge 20"
+      ],
+      "aidl": null
+    },
+    "berlna": {
+      "branch": "user-13-T1RMS33.1-110-17-3-1a713-release-keys",
+      "models": [
+        "motorola edge (2021)"
+      ],
+      "aidl": null
+    },
+    "ctwo": {
+      "branch": "user-17-UUV34HV-A171-ST8-e4f654-release-keys",
+      "models": [
+        "motorola edge 50 ultra"
+      ],
+      "aidl": 3
+    },
+    "cuscoi": {
+      "branch": "user-14-U2UUIS34.40-108-3-1-aca44f-release-keys",
+      "models": [
+        "motorola edge 50 fusion"
+      ],
+      "aidl": 1
+    },
+    "denver": {
+      "branch": "user-12-S2RES32.29-16-1-9-1e846-release-keys",
+      "models": [
+        "moto g stylus 5G"
+      ],
+      "aidl": null
+    },
+    "dubai": {
+      "branch": "user-14-U1RD34.80-40-f0ea3-release-keys",
+      "models": [
+        "motorola edge 30"
+      ],
+      "aidl": null
+    },
+    "fogos": {
+      "branch": "user-15-V1UG35H.75-14-a4cca-release-keys",
+      "models": [
+        "moto g34 5G"
+      ],
+      "aidl": 1
+    },
+    "hiphi": {
+      "branch": "user-13-T1SHS33.35-23-20-2-d71e3-release-keys",
+      "models": [
+        "motorola edge 30 pro"
+      ],
+      "aidl": null
+    },
+    "ibiza": {
+      "branch": "user-12-S1RFS32.27-25-1-bcca0-release-keys",
+      "models": [
+        "moto g(50)"
+      ],
+      "aidl": null
+    },
+    "miami": {
+      "branch": "user-14-U1SSMS34.31-64-4-7-f52a1-release-keys",
+      "models": [
+        "motorola edge 30 neo"
+      ],
+      "aidl": null
+    },
+    "milanf": {
+      "branch": "user-12-S2SDS32.21-85-3-5-497f85-release-keys",
+      "models": [
+        "moto g stylus 5G (2022)"
+      ],
+      "aidl": null
+    },
+    "rhodep": {
+      "branch": "user-13-T1SUS33.1-124-6-13-c2f11-release-keys",
+      "models": [
+        "moto g82 5G"
+      ],
+      "aidl": null
+    },
+    "rtwo": {
+      "branch": "user-16-TTR33HV-W1-ST34-020cda-release-keys",
+      "models": [
+        "motorola edge 40 pro"
+      ],
+      "aidl": null
+    },
+    "tundra": {
+      "branch": "user-14-U1SJ34.2-92-10-2ae79-release-keys",
+      "models": [
+        "motorola edge 30 fusion"
+      ],
+      "aidl": null
+    },
+    "vantage": {
+      "branch": "user-17-WWV36HV-16-ST1.1-4548c-release-keys",
+      "models": [
+        "motorola signature"
+      ],
+      "aidl": 4
+    },
+    "xpeng": {
+      "branch": "user-12-S1RX32.50-13-ffb1b-release-keys",
+      "models": [
+        "moto g200 5G"
+      ],
+      "aidl": null
+    }
+  }
+}

@@ -76,7 +76,7 @@ is *not* about ArcSoft: ArcSoft is the name of the stock enrollment app
 | --- | --- | --- | --- |
 | moto edge 20 | berlin | `face@1.0-service.faceauth` | same Face3D libraries, from `sm7325-common` |
 | moto edge (2021) | berlna | `face@1.0-service.faceauth` | same Face3D libraries, from `sm7325-common` |
-| moto g200 5G | dubai | `face@1.0-service.faceauth` | `libFace3D_hlos.so`, `libFace3DTA.so`, `libface3d_dev.so`, from `sm7325-common` |
+| moto edge 30 | dubai | `face@1.0-service.faceauth` | `libFace3D_hlos.so`, `libFace3DTA.so`, `libface3d_dev.so`, from `sm7325-common` |
 | moto edge 40 pro | rtwo | none shipped in the RETUS/RETCN dumps | same Face3D libraries, from `sm8550-common` |
 | moto edge 30 pro | hiphi | none in the Android 12/13 dumps | same Face3D libraries and the `face3d` model, own copy |
 | moto edge 30 fusion | tundra | `face@1.0-service.faceauth` | same Face3D libraries, from `sm7325-common` |
