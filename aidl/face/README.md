@@ -362,6 +362,24 @@ backend would have no models to load. `avatrn` and `cuscoi` are different: they
 do ship a face engine, but it is the AIDL one, so this package is the wrong
 front-end and must not be installed.
 
+### Dumps with a face engine this repository does not target
+
+The dumps also ship face services for devices this repository has no tree for,
+so the tables above do not cover them. They are listed so the audit can tell an
+unported dump from a regression: a dump that ships a face service and appears
+in neither a table nor this list fails the audit.
+
+* the HIDL 1.0 shim, `face@1.0-service.faceauth`: `corfur`, `cypfq`, `penang`,
+  `pnangn`, `rhodec`, `rhodei`.
+* the Tetras AIDL engine, `face-service.face-isv`: `aito`, `avr`, `blanc`,
+  `cusco`, `cybert`, `kansas`, `leap`, `lhotse`, `malmo`, `masera`, `merc`,
+  `mumba`, `naples`, `nevada`, `paros`, `roadstr`, `scout`, `sydnyl`, `vegas`,
+  `vienna`, `wukong`.
+* the Tetras AIDL engine and a legacy `face@1.0-service.face`: `arcfox`,
+  `marvel`, `stkhlm`.
+* vendor face services outside `android.hardware.biometrics`: `cancun`,
+  `cyprus64`, `lion`, `m170`, `penangf`.
+
 ## Integration
 
 Add the package to the product that has the HIDL face service:

@@ -6,16 +6,21 @@
 """Audit the face README device table against Motorola dump evidence.
 
 The device rows in aidl/face/README.md are easy to let drift when a codename
-is rebranded or a dump moves from HIDL to a different AIDL version.  This
-script checks the model and AIDL columns against tools/face-dump-evidence.json,
-which is checked in so the normal run needs no network access.
+is rebranded, a dump moves from HIDL to a different AIDL version, or an engine
+appears in a build the README describes as engine-less.  This script checks the
+model, the vendor face service and the AIDL version of every row against
+tools/face-dump-evidence.json, which is checked in so the normal run needs no
+network access.
 
 Refresh the evidence from the public dumps with:
 
     python3 tools/face_readme_audit.py --refresh
 
-A row that declares a face-isv service must also carry its `(AIDL N)` label, so
-an AIDL engine cannot be listed without its version.
+The refresh reads the face services of every Motorola dump (about 200, so it
+takes several minutes) and fails when a dump ships a face service that the
+README neither tables nor lists as untargeted.  A row that declares a face-isv
+service must also carry its `(AIDL N)` label, so an AIDL engine cannot be
+listed without its version.
 
 The script only reads the README and the evidence file.  It never edits either
 one; a refresh writes the evidence file and then audits the README against it.
@@ -44,11 +49,13 @@ USER_AGENT = "lineage-face-readme-audit/1.0"
 BRANCH_RE = re.compile(r"h=([A-Za-z0-9._%+-]+-release-keys)")
 AIDL_RE = re.compile(r"\(AIDL\s+(\d+)\)", re.IGNORECASE)
 SERVICE_RE = re.compile(r"face(?:@1\.0)?-service\.face-isv")
+FACE_SERVICE_RE = re.compile(r"^(?:[\w.]+\.)?face(?:@[\d.]+)?-service[\w.@-]*$")
 AIDL_MANIFEST_RE = re.compile(r"face-default_(\d+)\.xml")
 AIDL_NDK_RE = re.compile(r"android\.hardware\.biometrics\.face-V(\d+)-ndk")
 AIDL_UNVERSIONED_RE = re.compile(
     r"(?:face-default\.xml|android\.hardware\.biometrics\.face-V1-ndk)"
 )
+UNTARGETED_HEADING = "Dumps with a face engine this repository does not target"
 
 PROP_PATHS = (
     ("product/etc/build.prop", "ro.product.product.model"),
@@ -86,10 +93,14 @@ def fetch(url: str, *, timeout: float, attempts: int = 4) -> str | None:
     raise AuditError(f"could not fetch {url}: {last_error}")
 
 
-def dump_url(root: str, codename: str, path: str, branch: str) -> str:
-    branch = urllib.parse.quote(branch, safe="")
+def dump_url(
+    root: str, codename: str, path: str, branch: str | None = None
+) -> str:
     path = urllib.parse.quote(path, safe="/")
-    return f"{root.rstrip('/')}/{codename}/plain/{path}?h={branch}"
+    url = f"{root.rstrip('/')}/{codename}/plain/{path}"
+    if branch is None:
+        return url
+    return f"{url}?h={urllib.parse.quote(branch, safe='')}"
 
 
 def choose_branch(branches: set[str]) -> str:
@@ -112,6 +123,19 @@ def discover_branch(root: str, codename: str, timeout: float) -> str:
     if not branches:
         raise AuditError(f"{codename}: no release-keys branch found")
     return choose_branch(branches)
+
+
+def face_services(
+    root: str, codename: str, branch: str | None, timeout: float
+) -> list[str]:
+    """The face service binaries in a dump's vendor/bin/hw."""
+    tree = fetch(
+        dump_url(root, codename, "vendor/bin/hw/", branch), timeout=timeout
+    )
+    if tree is None:
+        return []
+    names = re.findall(r"<a href='[^']*'>([^<]+)</a>", tree)
+    return sorted(name for name in names if FACE_SERVICE_RE.match(name))
 
 
 def collect_device(
@@ -157,18 +181,15 @@ def collect_device(
     if all_files is None:
         raise AuditError(f"{codename}: all_files.txt not found")
 
-    aidl_services = sorted(
-        line.strip()
-        for line in all_files.splitlines()
-        if SERVICE_RE.search(line) and line.strip().startswith("vendor/bin/hw/")
-    )
+    services = face_services(root, codename, branch, timeout)
+
     versions = {
         int(version) for version in AIDL_MANIFEST_RE.findall(all_files)
     }
     versions.update(int(version) for version in AIDL_NDK_RE.findall(all_files))
 
     aidl = None
-    if aidl_services:
+    if any(SERVICE_RE.search(service) for service in services):
         if not versions:
             if not AIDL_UNVERSIONED_RE.search(all_files):
                 raise AuditError(
@@ -188,6 +209,47 @@ def collect_device(
     }
 
 
+def dump_codenames(root: str, timeout: float) -> list[str]:
+    """Every dump codename the host lists, which cgit pages 100 at a time."""
+    path = urllib.parse.urlsplit(root).path.rstrip("/")
+    link = re.compile(rf"<a href='{re.escape(path)}/([^/']+)/'>")
+    codenames: set[str] = set()
+
+    offset = 0
+    while True:
+        page = fetch(f"{root.rstrip('/')}/?ofs={offset}", timeout=timeout)
+        if page is None:
+            raise AuditError(f"{root}: dump list not found")
+        found = set(link.findall(page))
+        if not found - codenames:
+            return sorted(codenames)
+        codenames |= found
+        offset += len(found)
+
+
+def collect_inventory(
+    root: str, timeout: float, branches: dict[str, str]
+) -> dict[str, list[str]]:
+    """Map every dump that ships a face service to that service's binaries."""
+    inventory: dict[str, list[str]] = {}
+
+    # The dump host rate-limits parallel clients (HTTP 429), so fetch serially.
+    for codename in dump_codenames(root, timeout):
+        branch = branches.get(codename)
+        if branch is None:
+            try:
+                branch = discover_branch(root, codename, timeout)
+            except AuditError:
+                # A userdebug-only dump has no release-keys branch; read
+                # whatever the dump's default branch happens to be.
+                branch = None
+        services = face_services(root, codename, branch, timeout)
+        if services:
+            inventory[codename] = services
+
+    return dict(sorted(inventory.items()))
+
+
 def refresh_evidence(
     readme: Path, evidence_path: Path, root: str, timeout: float
 ) -> None:
@@ -195,7 +257,6 @@ def refresh_evidence(
     devices: dict[str, Any] = {}
     errors: list[str] = []
 
-    # The dump host rate-limits parallel clients (HTTP 429), so fetch serially.
     for codename in codenames:
         try:
             devices[codename] = collect_device(root, codename, timeout)
@@ -205,12 +266,16 @@ def refresh_evidence(
     if errors:
         raise AuditError("refresh failed:\n  " + "\n  ".join(sorted(errors)))
 
+    branches = {
+        codename: device["branch"] for codename, device in devices.items()
+    }
     evidence = {
         "generated_at": datetime.datetime.now(
             datetime.timezone.utc
         ).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "source": root,
         "devices": dict(sorted(devices.items())),
+        "face_services": collect_inventory(root, timeout, branches),
     }
     evidence_path.write_text(json.dumps(evidence, indent=2) + "\n")
 
@@ -250,6 +315,23 @@ def readme_rows(text: str) -> list[dict[str, str]]:
     return rows
 
 
+def untargeted_codenames(text: str) -> dict[str, int]:
+    """Codenames the README lists as dumps with a face engine it does not target."""
+    names: dict[str, int] = {}
+    in_section = False
+
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        if line.startswith("#"):
+            in_section = UNTARGETED_HEADING in line
+            continue
+        if not in_section:
+            continue
+        for name in re.findall(r"`([a-z0-9_]+)`", line):
+            names.setdefault(name, line_number)
+
+    return names
+
+
 def canonical_model(value: str) -> str:
     value = value.lower().replace("motorola", "moto")
     value = re.sub(r"\bg\s*\(\s*(\d+)\s*\)", r"g\1", value)
@@ -264,6 +346,34 @@ def model_matches(device: str, evidence_model: str) -> bool:
     return any(canonical_model(alternative) == expected for alternative in alternatives)
 
 
+def service_failures(
+    readme: Path, line: str, codename: str, cell: str, dump: list[str]
+) -> list[str]:
+    """Check a row's Vendor face service cell against the dump's binaries."""
+    failures: list[str] = []
+    covered: set[str] = set()
+
+    for token in re.findall(r"`([^`]+)`", cell):
+        if "face" not in token:
+            continue
+        matches = [name for name in dump if token in name]
+        if not matches:
+            failures.append(
+                f"{readme}:{line}: {codename}: README service {token!r} "
+                f"but the dump ships {dump!r}"
+            )
+        covered.update(matches)
+
+    for name in dump:
+        if name not in covered:
+            failures.append(
+                f"{readme}:{line}: {codename}: dump ships {name} but the "
+                "Vendor face service cell does not mention it"
+            )
+
+    return failures
+
+
 def audit(readme: Path, evidence_path: Path) -> list[str]:
     if not evidence_path.exists():
         return [
@@ -273,9 +383,14 @@ def audit(readme: Path, evidence_path: Path) -> list[str]:
 
     evidence = json.loads(evidence_path.read_text())
     devices = evidence.get("devices", {})
+    face_services = evidence.get("face_services", {})
+    text = readme.read_text()
+    rows = readme_rows(text)
+    listed = {row["Codename"] for row in rows}
+    untargeted = untargeted_codenames(text)
     failures: list[str] = []
 
-    for row in readme_rows(readme.read_text()):
+    for row in rows:
         line = row["_line"]
         codename = row["Codename"].strip("`")
         device = row["Device"]
@@ -309,6 +424,34 @@ def audit(readme: Path, evidence_path: Path) -> list[str]:
             failures.append(
                 f"{readme}:{line}: {codename}: README declares a face-isv "
                 "service but no (AIDL N) label"
+            )
+
+        failures.extend(
+            service_failures(
+                readme,
+                line,
+                codename,
+                service,
+                face_services.get(codename, []),
+            )
+        )
+
+    for codename in sorted(set(face_services) - listed - set(untargeted)):
+        failures.append(
+            f"{readme}: {codename}: dump ships {face_services[codename]!r} "
+            "but the README has no row; table it or list it as untargeted"
+        )
+
+    for codename, line in sorted(untargeted.items()):
+        if codename in listed:
+            failures.append(
+                f"{readme}:{line}: {codename}: both a table row and the "
+                "untargeted list"
+            )
+        if codename not in face_services:
+            failures.append(
+                f"{readme}:{line}: {codename}: untargeted but no dump ships "
+                "a face service"
             )
 
     return failures

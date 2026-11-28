@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-28T12:22:18Z",
+  "generated_at": "2026-11-28T15:47:15Z",
   "source": "https://dumps.tadiphone.dev/dumps/motorola",
   "devices": {
     "avatrn": {
@@ -128,5 +128,162 @@
       ],
       "aidl": null
     }
+  },
+  "face_services": {
+    "aito": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "arcfox": [
+      "android.hardware.biometrics.face-service.face-isv",
+      "android.hardware.biometrics.face@1.0-service.face"
+    ],
+    "avatrn": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "avr": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "bangkk": [
+      "android.hardware.biometrics.face@1.0-service.faceauth"
+    ],
+    "berlin": [
+      "android.hardware.biometrics.face@1.0-service.faceauth"
+    ],
+    "berlna": [
+      "android.hardware.biometrics.face@1.0-service.faceauth"
+    ],
+    "blanc": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "cancun": [
+      "vendor.sprd.hardware.biometrics.face-service"
+    ],
+    "corfur": [
+      "android.hardware.biometrics.face@1.0-service.faceauth"
+    ],
+    "ctwo": [
+      "android.hardware.biometrics.face-service.face-isv",
+      "android.hardware.biometrics.face@1.0-service.face"
+    ],
+    "cusco": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "cuscoi": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "cybert": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "cypfq": [
+      "android.hardware.biometrics.face@1.0-service.faceauth"
+    ],
+    "cyprus64": [
+      "vendor.sprd.hardware.face@1.0-service"
+    ],
+    "denver": [
+      "android.hardware.biometrics.face@1.0-service.faceauth"
+    ],
+    "dubai": [
+      "android.hardware.biometrics.face@1.0-service.faceauth"
+    ],
+    "fogos": [
+      "android.hardware.biometrics.face@1.0-service.face-isv",
+      "android.hardware.biometrics.face@1.0-service.faceauth"
+    ],
+    "ibiza": [
+      "android.hardware.biometrics.face@1.0-service.faceauth"
+    ],
+    "kansas": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "leap": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "lhotse": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "lion": [
+      "vendor.sprd.hardware.biometrics.face-service"
+    ],
+    "m170": [
+      "vendor.sprd.hardware.biometrics.face-service"
+    ],
+    "malmo": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "marvel": [
+      "android.hardware.biometrics.face-service.face-isv",
+      "android.hardware.biometrics.face@1.0-service.face"
+    ],
+    "masera": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "merc": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "miami": [
+      "android.hardware.biometrics.face@1.0-service.faceauth"
+    ],
+    "milanf": [
+      "android.hardware.biometrics.face@1.0-service.faceauth"
+    ],
+    "mumba": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "naples": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "nevada": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "paros": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "penang": [
+      "android.hardware.biometrics.face@1.0-service.faceauth"
+    ],
+    "penangf": [
+      "vendor.mediatek.hardware.face@1.0-service"
+    ],
+    "pnangn": [
+      "android.hardware.biometrics.face@1.0-service.faceauth"
+    ],
+    "rhodec": [
+      "android.hardware.biometrics.face@1.0-service.faceauth"
+    ],
+    "rhodei": [
+      "android.hardware.biometrics.face@1.0-service.faceauth"
+    ],
+    "rhodep": [
+      "android.hardware.biometrics.face@1.0-service.faceauth"
+    ],
+    "roadstr": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "scout": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "stkhlm": [
+      "android.hardware.biometrics.face-service.face-isv",
+      "android.hardware.biometrics.face@1.0-service.face"
+    ],
+    "sydnyl": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "tundra": [
+      "android.hardware.biometrics.face@1.0-service.faceauth"
+    ],
+    "vantage": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "vegas": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "vienna": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ],
+    "wukong": [
+      "android.hardware.biometrics.face-service.face-isv"
+    ]
   }
 }
