@@ -18,10 +18,13 @@ Refresh the evidence from the public dumps with:
 
 The refresh reads the face services and engine libraries of every Motorola dump
 (about 200, so it takes several minutes) and fails when a dump ships a face
-service that the README neither tables nor lists as untargeted.  The Vendor
-face service and Engine libraries cells of every row are checked in both
-directions: a name in a cell must be shipped by the dump, and every binary or
-library the dump ships must be named in the cell.  A row that declares a
+service that the README neither tables nor lists as untargeted.  The engine
+list covers every stack the dumps ship: Qualcomm's Face3D and Tetras,
+Spreadtrum's face ID, Megvii's unlock engine and ArcSoft's
+libarcsoft_faceid.so.  The Vendor face service and Engine libraries cells of
+every row are checked in both directions: a name in a cell must be shipped by
+the dump, and every binary or library the dump ships must be named in the
+cell.  A row that declares a
 face-isv service must also carry its `(AIDL N)` label, so an AIDL engine cannot
 be listed without its version.
 
@@ -33,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import http.client
 import json
 import re
 import sys
@@ -52,14 +56,32 @@ USER_AGENT = "lineage-face-readme-audit/1.0"
 BRANCH_RE = re.compile(r"h=([A-Za-z0-9._%+-]+-release-keys)")
 AIDL_RE = re.compile(r"\(AIDL\s+(\d+)\)", re.IGNORECASE)
 SERVICE_RE = re.compile(r"face(?:@1\.0)?-service\.face-isv")
-FACE_SERVICE_RE = re.compile(r"^(?:[\w.]+\.)?face(?:@[\d.]+)?-service[\w.@-]*$")
+# Vendor face services: the binaries in vendor/bin/hw.  Motorola ships the HIDL
+# shim, the Tetras AIDL service, MediaTek's and Spreadtrum's face services and,
+# on pokerp, Tinno's HAL, which spells the name "faceunlock" rather than
+# "face".
+FACE_SERVICE_RE = re.compile(
+    r"^(?:[\w.]+\.)?face(?:unlock)?(?:@[\d.]+)?-service[\w.@-]*$"
+)
 PACKAGE_PREFIX_RE = re.compile(r"^(?:\w+\.)+")
-# The engine shared libraries this repository knows: Qualcomm's Face3D stack and
-# the Tetras.AI one.  Camera libraries such as libmmcamera_faceproc.so and
-# libAncFaceDetect.so also carry "face" in their name but are detection stages
-# of the camera pipeline, not the biometric engine.
+# The engine shared libraries the dumps actually ship: Qualcomm's Face3D stack
+# with the Tetras TA and libFaceUnlock.so (the AIDL service's engine),
+# Spreadtrum's face ID engine and its Trusty bridge, Megvii's unlock engine,
+# and ArcSoft's libarcsoft_faceid.so, which the MediaTek face service links on
+# penangf (the Moto app's copy sits in product/priv-app, outside the scanned
+# dirs).  Detection, analysis and pose stages stay out even where a face
+# service ships them: libfacealgapi.so links libsprdcamalgassist.so,
+# libfacepose.so is linked by nothing in the Spreadtrum stack, and
+# libFaceDetect*, libfaceanalyze_SDK.so, libAncFaceDetect.so,
+# libmmcamera_faceproc*.so, libfeature.face.so, libsprdfacebeauty*.so and
+# libfaceskinseg*.so are camera stages, not engines.
 ENGINE_LIBRARY_RE = re.compile(
-    r"^lib(?:Face3D_hlos|Face3DTA|face3d_dev|FaceUnlock)\.so$"
+    r"^lib(?:"
+    r"Face3DTA|Face3D_hlos|face3d_dev|FaceUnlock"  # Qualcomm, Tetras
+    r"|sprdfaceid|faceid_ca"  # Spreadtrum engine and its Trusty bridge
+    r"|megface|megface-new|MegviiUnlock"  # Megvii
+    r"|arcsoft_faceid"  # ArcSoft face ID SDK, the engine on MediaTek
+    r")\.so$"
 )
 AIDL_MANIFEST_RE = re.compile(r"face-default_(\d+)\.xml")
 AIDL_NDK_RE = re.compile(r"android\.hardware\.biometrics\.face-V(\d+)-ndk")
@@ -97,7 +119,12 @@ def fetch(url: str, *, timeout: float, attempts: int = 4) -> str | None:
                 retry_after = error.headers.get("Retry-After")
                 delay = float(retry_after) if retry_after else 10.0 * (attempt + 1)
             last_error = error
-        except (urllib.error.URLError, TimeoutError) as error:
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            ConnectionError,
+            http.client.HTTPException,
+        ) as error:
             last_error = error
         if attempt + 1 < attempts:
             time.sleep(delay)

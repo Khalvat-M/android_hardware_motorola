@@ -382,6 +382,25 @@ in neither a table nor this list fails the audit.
   `marvel`, `stkhlm`.
 * vendor face services outside `android.hardware.biometrics`: `cancun`,
   `cyprus64`, `lion`, `m170`, `penangf`.
+* the Tinno face unlock HAL, `vendor.tinno.hardware.faceunlock@1.0-service`:
+  `pokerp`.
+
+### Engines behind those dumps
+
+The audit records the engine behind each of those services too, so an engine
+that is neither Face3D nor Tetras is not silently missed. Spreadtrum's face ID
+engine (`libsprdfaceid.so`) and its Trusty bridge (`libfaceid_ca.so`) ship in
+`vendor/lib` on `cancun`, `cyprus64`, `lion` and `m170`; Megvii's unlock engine
+(`libMegviiUnlock.so` with `libmegface.so` and `libmegface-new.so`) ships on
+`pokerp` behind its `vendor.tinno.hardware.faceunlock@1.0-service`; and
+ArcSoft's face ID SDK (`libarcsoft_faceid.so`) sits in `vendor/lib64` on
+`penangf`, `hawaiip`, `hawaiipl` and `java`, where on `penangf` the MediaTek
+face service links it directly instead of the stock app loading it from its
+own APK. The face detection, analysis and pose libraries those dumps also
+carry (`libFaceDetectV3*`, `libfacealgapi.so`, `libfaceanalyze_SDK.so`,
+`libfacepose.so`) are camera-pipeline stages, not engines, and the audit
+leaves them out. None of these devices is one this repository targets, and
+none of them ships `libFace3D*`, so the tables above are unaffected.
 
 ## Integration
 

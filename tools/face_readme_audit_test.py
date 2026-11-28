@@ -8,10 +8,12 @@
 from __future__ import annotations
 
 import json
+import http.client
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -177,6 +179,60 @@ class AuditTest(unittest.TestCase):
             any("does not mention it" in failure for failure in failures), failures
         )
 
+    def test_engine_library_names(self):
+        # Every engine stack the dumps ship is recorded, whatever SoC it is for.
+        for name in (
+            "libFace3D_hlos.so",
+            "libFace3DTA.so",
+            "libface3d_dev.so",
+            "libFaceUnlock.so",
+            "libsprdfaceid.so",
+            "libfaceid_ca.so",
+            "libmegface.so",
+            "libmegface-new.so",
+            "libMegviiUnlock.so",
+            "libarcsoft_faceid.so",
+        ):
+            self.assertTrue(
+                face_readme_audit.ENGINE_LIBRARY_RE.match(name), name
+            )
+        # Camera detection, segmentation and beauty stages are not engines.
+        for name in (
+            "libmmcamera_faceproc.so",
+            "libmmcamera_facedetection_lib.so",
+            "libAncFaceDetect.so",
+            "libfeature.face.so",
+            "libFaceDetectCA.so",
+            "libFaceDetectV3.so",
+            "libfacealgapi.so",
+            "libfaceanalyze_SDK.so",
+            "libfacepose.so",
+            "libsprdfacebeauty.so",
+            "libfaceskinseg.so",
+            "libfacerelight.so",
+            "libvidhance_face_stabilizer.so",
+        ):
+            self.assertFalse(
+                face_readme_audit.ENGINE_LIBRARY_RE.match(name), name
+            )
+
+    def test_faceunlock_service_is_recorded(self):
+        # pokerp's Tinno HAL names its face service "faceunlock", not "face".
+        name = "vendor.tinno.hardware.faceunlock@1.0-service"
+        self.assertTrue(face_readme_audit.FACE_SERVICE_RE.match(name))
+        self.assertFalse(
+            face_readme_audit.FACE_SERVICE_RE.match("faceunlock.default.so")
+        )
+        failures = self.audit(
+            "| motorola signature | vantage "
+            "| `face-service.face-isv` (AIDL 4) | none |",
+            {"vantage": [ISV], "pokerp": [name]},
+            "\n### Dumps with a face engine this repository does not target\n"
+            "\n* the Tinno face unlock HAL, "
+            "`vendor.tinno.hardware.faceunlock@1.0-service`: `pokerp`.\n",
+        )
+        self.assertEqual(failures, [])
+
     def test_untabulated_dump_fails(self):
         failures = self.audit(
             "| moto g200 5G | xpeng | none | none |",
@@ -202,6 +258,26 @@ class AuditTest(unittest.TestCase):
         )
         self.assertEqual(len(failures), 1, failures)
         self.assertIn("no dump ships a face service", failures[0])
+
+
+class FetchTest(unittest.TestCase):
+    def test_remote_disconnect_is_retried(self):
+        # A dropped connection is transient: retry it instead of aborting a
+        # refresh that has already spent minutes fetching dumps.
+        dropped = http.client.RemoteDisconnected("Remote end closed connection")
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = b"body"
+        with mock.patch.object(
+            face_readme_audit.urllib.request,
+            "urlopen",
+            side_effect=[dropped, dropped, response],
+        ) as urlopen, mock.patch.object(face_readme_audit.time, "sleep") as sleep:
+            self.assertEqual(
+                face_readme_audit.fetch("https://example.invalid/x", timeout=1),
+                "body",
+            )
+        self.assertEqual(urlopen.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
 
 
 if __name__ == "__main__":
