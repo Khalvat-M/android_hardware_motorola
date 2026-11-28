@@ -62,7 +62,9 @@ None of this makes the bridge wrong; it is simply the shorter-lived option.
 
 ## Device families
 
-The blobs split into two groups. The split is *not* about ArcSoft: ArcSoft is
+The blobs split into three groups: the HIDL 1.0 engine this AIDL front-end
+drives, the AIDL 4 engine that makes this package unnecessary, and the newer
+`sm6375` devices that ship both. The split is *not* about ArcSoft: ArcSoft is
 the name of the stock enrollment app (`MotoFaceUnlockArcSoft`), not the engine.
 
 ### HIDL 1.0 face engine family
@@ -90,12 +92,62 @@ face HAL service and no `/vendor/etc/face3d` models, and its
 in `/media/themard/SSHD/blobs` do not expose a face engine to anything. This HAL
 therefore finds no HIDL service there and does not register a sensor.
 
+### `sm6375` (holi) family
+
+| Device | Codename | Vendor face service |
+| --- | --- | --- |
+| moto g84 5G | bangkk | `face@1.0-service.faceauth` |
+| moto edge 30 neo | miami | `face@1.0-service.faceauth` |
+| moto g stylus 5G (2022) | milanf | `face@1.0-service.faceauth` |
+| moto g82 5G / g71s | rhodep | `face@1.0-service.faceauth` |
+| moto g50 | ibiza | `face@1.0-service.faceauth` |
+| moto g stylus 5G | denver | `face@1.0-service.faceauth` |
+| moto g 5G 2024 | fogos | `face@1.0-service.faceauth` and a Tetras `face-isv` |
+
+These seven inherit `sm6375-common` and set `TARGET_BOARD_PLATFORM := holi`. The
+HIDL engine is the same 47 KB shim as the sm7325 devices, byte for byte (sha1
+`94078c4af3e3d49ac030092ff2ffca6c353d8eb3`, rc service
+`vendor.face-hal-1-0-default`), so this HAL fronts it unchanged. None of them
+ships `libFace3D*` or `/vendor/etc/face3d`, which is the clearest evidence that
+the shim is not Face3D - the Face3D libraries belong to the camera pipeline.
+
+The gap is everything around the engine:
+
+* No `sm6375` device list extracts the engine, its rc or the four
+  `vendor.qti.hardware.secureprocessor.*@1.0` client libraries, so a build
+  starts this HAL, finds no engine and exits unregistered - the state `rtwo`,
+  `hiphi` and `xpeng` are in. `libcamera2ndk_vendor.so` follows the sm7325
+  rule: the extracted engine lists it in `shared_libs`, so the install closure
+  would bring in this tree's AIDL build.
+* Their dumps ship the four secureprocessor client libraries but no
+  `vendor.qti.hardware.secureprocessor@1.0` service binary, so the per-device
+  service entries the sm7325 devices use do not apply.
+* The dumped `libcamera2ndk_vendor.so` is the HIDL client (`NEED`s
+  `android.frameworks.cameraservice.service@2.0/2.1`), while the closure above
+  installs this tree's AIDL build. The `hal_face_engine` domain below grants
+  `find` on `fwk_camera_hwservice`, which the dumped HIDL client needs; the AIDL
+  build still fails in the vendor binder domain (see the prove-out section).
+* `holi` has no `vendor_biometricsface` domain: QTI defines that type only for
+  `kona`/`lahaina` and the newer SoC directories. On those the engine label
+  lives in `hardware/motorola/sepolicy/qti/vendor-face-engine`, which
+  `SEPolicy.mk` adds only where the type exists; on `holi` the equivalent
+  `hal_face_engine` domain and label in `vendor-face-engine-holi` replace it,
+  so adding the engine there no longer needs QTI's type.
+* `fogos` ships the Tetras AIDL service and a framework `IFace/default`
+  declaration in `system_ext/etc/vintf/manifest/face-default.xml`, so this
+  package must not be installed there.
+
+`MotoFaceUnlockArcSoft.apk` carries `libarcsoft_faceid.so` on the six devices
+that ship it, so the ArcSoft prove-out below applies to them; `fogos` ships
+`MotoFaceUnlock` without native libraries instead.
+
 ### AIDL 4 engine (do not install this HAL)
 
 | Device | Codename | Vendor face service | Engine libraries |
 | --- | --- | --- | --- |
 | moto edge 60 / canyon | CTWO | `face-service.face-isv` (AIDL 4) and a legacy `face@1.0-service.face` | `libFaceUnlock.so` (Tetras.AI / AISV), `TETRASAI` TA |
 | moto edge 70 | vantage | `face-service.face-isv` (AIDL 4) | `libFaceUnlock.so`, `/vendor/etc/tetras` |
+| moto g 5G 2024 | fogos | `face@1.0-service.face-isv` (AIDL 4) plus a HIDL `face@1.0-service.faceauth` | no `libFaceUnlock.so` in the dump |
 
 Vantage has no ArcSoft face blobs because its face engine is Tetras.AI; the
 `libarcsoft_*` libraries on that device are camera post-processing only.
@@ -125,7 +177,14 @@ The engine is a 47 KB HIDL shim started by a stock init script:
 
 The script needs no change (`class hal`, `user system`, `group camera system`)
 and the binary is labelled `vendor_biometricsface_exec` by this repository's
-`file_contexts`, so no per-device sepolicy or product rule is needed. The engine
+`file_contexts`. That type is QTI's and only exists on the SoCs whose qva policy
+defines it, so the label lives in
+`hardware/motorola/sepolicy/qti/vendor-face-engine` and `SEPolicy.mk` adds that
+directory only there. `holi` (the `sm6375` family) has no such type; it gets
+the equivalent `hal_face_engine` domain and label from
+`hardware/motorola/sepolicy/qti/vendor-face-engine-holi`, which `SEPolicy.mk`
+adds on that platform. No other per-device sepolicy or product rule is needed.
+The engine
 and its script go in the per-device list of every device whose dump has them
 (`berlin`, `berlna`, `dubai` and `tundra`), because they are tied to that
 device's AIDL package:
@@ -160,8 +219,15 @@ from the reference edge 30 dump the list header names. Its service binary is
 needs to be listed.
 
 The remaining `DT_NEEDED` libraries — `libQSEEComAPI.so`,
-`libcamera2ndk_vendor.so`, `libhidlbase`, `libui`, `libion` and the rest — are
-already shipped by the common device trees.
+`libhidlbase`, `libui`, `libion` and the rest — are shipped by the common
+device trees. `libcamera2ndk_vendor.so`, which is also in that `DT_NEEDED`
+list, is the exception: no blob list in this tree provides it except
+`hiphi`'s HIDL prebuilt. On `berlin`, `berlna`, `dubai` and `tundra` it
+arrives through the install closure of prebuilts that list it in
+`shared_libs` (`libface3d_dev` in `sm7325-common`, and the extracted engine),
+which resolves to this tree's AIDL build in `frameworks/av/camera/ndk` - the
+same resolution as vantage. The engine therefore starts, and it is its
+capture that fails, for the binder-domain reason in the prove-out section.
 
 `ro.face.moto_unlock_service`, set by `MotoFaceUnlockArcSoft`'s own
 `/product/etc/init` file, is not read by the engine and is not needed.
@@ -179,6 +245,11 @@ ships the same files and takes them from `sm8550-common`; `hiphi` keeps its own
 copy, which is a different build. Neither this HAL nor their camera HAL links
 them. Missing models do not stop the engine from registering.
 
+The `sm6375` family is the proof that the shim is not Face3D: it ships no
+Face3D library and no `/vendor/etc/face3d` directory, yet runs the same
+byte-identical shim. Describing that engine as a "Qualcomm Face3D HIDL shim",
+as this repository's sepolicy comment used to, was wrong.
+
 `MotoFaceUnlockArcSoft.apk` does carry ArcSoft's own JNI libraries
 (`lib/arm64/libarcsoft_faceid.so`, `libarcsoft-lib.so`, `libmpbase.so`), but
 they are the enrollment app's pipeline, not the framework biometric engine, and
@@ -195,6 +266,11 @@ LineageOS does not use that app.
 | hiphi | no | `qcnn_concat_file_model-0324_2_encrypted` | no |
 | rtwo | no | no | no |
 | xpeng | no | no | yes |
+| bangkk, miami, milanf, rhodep, ibiza, denver | yes, same binary | no | libraries only |
+| fogos | yes, same binary + AIDL `face-isv` | no | libraries only |
+
+`libraries only` means the four secureprocessor client libraries ship but the
+`vendor.qti.hardware.secureprocessor@1.0` service binary does not.
 
 `hiphi`, `rtwo` and `xpeng` have neither the engine binary nor its init script,
 so none of those products installs this package: with no `IBiometricsFace` to
@@ -218,12 +294,57 @@ The VINTF fragment is installed by the package; the device no longer needs a
 HIDL face entry in its manifest. The vendor service is still started by its own
 `/vendor/etc/init` script, and the HAL finds it through `hwservicemanager`.
 
-The sepolicy domain lives in `hardware/motorola/sepolicy/qti/vendor` and the
-executable label is in that directory's `file_contexts`, so no per-device
-sepolicy is needed.
+The AIDL service's sepolicy domain and executable label live in
+`hardware/motorola/sepolicy/qti/vendor`, so no per-device sepolicy is needed for
+it. The vendor engine's label is separate: `vendor-face-engine` on platforms whose
+QTI policy defines `vendor_biometricsface_exec`, and `vendor-face-engine-holi`
+with the equivalent `hal_face_engine` domain on `holi`.
 
 The framework already runs face in AIDL mode on these devices because
 `config_biometric_sensors` has no face entry, so no overlay change is required.
+
+### ArcSoft FaceID prove-out
+
+`arcfi::probe()` loads `libarcsoft_faceid.so` at runtime (never at link time, so
+the devices without the blob keep starting) and logs `ARC_FI_GetVersion`,
+`ARC_FI_Init`, `ARC_FI_SetProcessDataType`, `ARC_FI_SetDeviceUniqueTag` and one
+`ARC_FI_DetectFace` call under the `face-motorola-arcfi` log tag, on a synthetic
+NV21 frame. Nothing is registered and no template is stored.
+
+The probe takes no live frame. `camera2ndk_vendor` looks up
+`android.frameworks.cameraservice.service.ICameraService/default`, which belongs
+to `cameraserver` and not to the camera provider: a vendor binary resolves
+`AServiceManager_*` through `/dev/vndbinder`, so it never sees that instance,
+and `cameraserver`'s policy has no `binder_call()` into any vendor domain, so
+its `ICameraDeviceCallback` transactions could not come back into this domain
+either. Taking a frame straight from the provider
+(`android.hardware.camera.provider.ICameraProvider` / `ICameraDevice`) is the
+route vendor policy covers - the provider instance is `hal_camera_service` and
+`hal_camera.te` already grants the provider-to-client direction - but it means
+owning the buffer allocation, stream configuration and capture result plumbing,
+so the probe proves the SDK call path on a synthetic frame first.
+
+The vendor engine this HAL fronts has the same limit: for vantage,
+`libcamera2ndk_vendor` is this tree's AIDL build in `frameworks/av/camera/ndk`,
+and because the engine prebuilt lists it in `shared_libs` the Make install
+closure puts it in the vendor image along with the prebuilt, so the HAL starts
+and registers - it is capture that fails.
+
+It does not run at boot. The probe is the `vendor.face-arcprobe-motorola`
+oneshot service, disabled until asked for, so it can be repeated as often as
+needed:
+
+```
+adb root && adb shell setprop ctl.start vendor.face-arcprobe-motorola
+adb logcat -s face-motorola-arcfi
+```
+
+The verdict answers whether the SDK runs at all on this device: `0` or a
+`0x70xx` MERR code both mean the handle, the `ArcImage` layout and the call were
+accepted (the synthetic frame has no face, so a MERR is the expected answer); a
+crash or a missing symbol is the only failure. It does not tell us whether the
+SDK accepts what rtwo's camera produces - that needs the provider level capture
+above.
 
 ## Limitations
 
@@ -237,7 +358,8 @@ The framework already runs face in AIDL mode on these devices because
   caches keeps matching the id the engine puts into authentication tokens.
 * A native backend (driving `libFace3D_hlos.so` or `libFaceUnlock.so` directly)
   is not implemented. It would be needed for devices that ship the engine but no
-  service, such as the `rtwo` dumps above, and would require the proprietary
+  service, such as the `rtwo` dumps above or the `sm6375` family, and would
+  require the proprietary
   Face3D command-ticket and SCVE image ABI. On `rtwo` it would still have no
   models to load: the dumps ship no `/vendor/etc/face3d`.
 
@@ -249,6 +371,7 @@ Session.cpp, .h     ISession: AIDL lifecycle, lockout and enrollment callbacks
 HidlFace.cpp, .h    client for the vendor HIDL 1.0 face service
 Mapping.h           HIDL/AIDL enum mapping and hw_auth_token serialization
 service.cpp         service entry point
+ArcFiProbe.cpp, .h  log-only prove-out of the ArcSoft FaceID SDK rtwo's stock app ships
 ```
 
 The AIDL plumbing follows the shape of the OnePlus face HAL
