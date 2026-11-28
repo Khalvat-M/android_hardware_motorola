@@ -115,6 +115,16 @@ class AuditTest(unittest.TestCase):
             any("README service" in failure for failure in failures), failures
         )
 
+    def test_partial_service_name_fails(self):
+        failures = self.audit(
+            "| motorola signature | vantage "
+            "| `face@1.0-service.face` | none |",
+            {"vantage": [SHIM]},
+        )
+        self.assertTrue(
+            any("README service" in failure for failure in failures), failures
+        )
+
     def test_service_in_dump_but_row_says_none_fails(self):
         failures = self.audit(
             "| moto g200 5G | xpeng | none in either Android 12 dump | none |",

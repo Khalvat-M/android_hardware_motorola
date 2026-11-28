@@ -50,6 +50,7 @@ BRANCH_RE = re.compile(r"h=([A-Za-z0-9._%+-]+-release-keys)")
 AIDL_RE = re.compile(r"\(AIDL\s+(\d+)\)", re.IGNORECASE)
 SERVICE_RE = re.compile(r"face(?:@1\.0)?-service\.face-isv")
 FACE_SERVICE_RE = re.compile(r"^(?:[\w.]+\.)?face(?:@[\d.]+)?-service[\w.@-]*$")
+PACKAGE_PREFIX_RE = re.compile(r"^(?:\w+\.)+")
 AIDL_MANIFEST_RE = re.compile(r"face-default_(\d+)\.xml")
 AIDL_NDK_RE = re.compile(r"android\.hardware\.biometrics\.face-V(\d+)-ndk")
 AIDL_UNVERSIONED_RE = re.compile(
@@ -227,22 +228,18 @@ def dump_codenames(root: str, timeout: float) -> list[str]:
         offset += len(found)
 
 
-def collect_inventory(
-    root: str, timeout: float, branches: dict[str, str]
-) -> dict[str, list[str]]:
+def collect_inventory(root: str, timeout: float) -> dict[str, list[str]]:
     """Map every dump that ships a face service to that service's binaries."""
     inventory: dict[str, list[str]] = {}
 
     # The dump host rate-limits parallel clients (HTTP 429), so fetch serially.
     for codename in dump_codenames(root, timeout):
-        branch = branches.get(codename)
-        if branch is None:
-            try:
-                branch = discover_branch(root, codename, timeout)
-            except AuditError:
-                # A userdebug-only dump has no release-keys branch; read
-                # whatever the dump's default branch happens to be.
-                branch = None
+        try:
+            branch = discover_branch(root, codename, timeout)
+        except AuditError:
+            # A userdebug-only dump has no release-keys branch; read whatever
+            # the dump's default branch happens to be.
+            branch = None
         services = face_services(root, codename, branch, timeout)
         if services:
             inventory[codename] = services
@@ -266,16 +263,13 @@ def refresh_evidence(
     if errors:
         raise AuditError("refresh failed:\n  " + "\n  ".join(sorted(errors)))
 
-    branches = {
-        codename: device["branch"] for codename, device in devices.items()
-    }
     evidence = {
         "generated_at": datetime.datetime.now(
             datetime.timezone.utc
         ).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "source": root,
         "devices": dict(sorted(devices.items())),
-        "face_services": collect_inventory(root, timeout, branches),
+        "face_services": collect_inventory(root, timeout),
     }
     evidence_path.write_text(json.dumps(evidence, indent=2) + "\n")
 
@@ -346,6 +340,17 @@ def model_matches(device: str, evidence_model: str) -> bool:
     return any(canonical_model(alternative) == expected for alternative in alternatives)
 
 
+def binary_names(name: str) -> set[str]:
+    """The ways a README cell may name one dumped binary.
+
+    A cell drops the AIDL package prefix (``android.hardware.biometrics.``),
+    so a name is whole when it is the file name or the file name without that
+    prefix, never a shorter piece of either: ``face@1.0-service.face`` is not
+    ``face@1.0-service.faceauth``.
+    """
+    return {name, PACKAGE_PREFIX_RE.sub("", name)}
+
+
 def service_failures(
     readme: Path, line: str, codename: str, cell: str, dump: list[str]
 ) -> list[str]:
@@ -354,9 +359,7 @@ def service_failures(
     covered: set[str] = set()
 
     for token in re.findall(r"`([^`]+)`", cell):
-        if "face" not in token:
-            continue
-        matches = [name for name in dump if token in name]
+        matches = [name for name in dump if token in binary_names(name)]
         if not matches:
             failures.append(
                 f"{readme}:{line}: {codename}: README service {token!r} "
@@ -383,7 +386,7 @@ def audit(readme: Path, evidence_path: Path) -> list[str]:
 
     evidence = json.loads(evidence_path.read_text())
     devices = evidence.get("devices", {})
-    face_services = evidence.get("face_services", {})
+    services_by_dump = evidence.get("face_services", {})
     text = readme.read_text()
     rows = readme_rows(text)
     listed = {row["Codename"] for row in rows}
@@ -432,13 +435,13 @@ def audit(readme: Path, evidence_path: Path) -> list[str]:
                 line,
                 codename,
                 service,
-                face_services.get(codename, []),
+                services_by_dump.get(codename, []),
             )
         )
 
-    for codename in sorted(set(face_services) - listed - set(untargeted)):
+    for codename in sorted(set(services_by_dump) - listed - set(untargeted)):
         failures.append(
-            f"{readme}: {codename}: dump ships {face_services[codename]!r} "
+            f"{readme}: {codename}: dump ships {services_by_dump[codename]!r} "
             "but the README has no row; table it or list it as untargeted"
         )
 
@@ -448,7 +451,7 @@ def audit(readme: Path, evidence_path: Path) -> list[str]:
                 f"{readme}:{line}: {codename}: both a table row and the "
                 "untargeted list"
             )
-        if codename not in face_services:
+        if codename not in services_by_dump:
             failures.append(
                 f"{readme}:{line}: {codename}: untargeted but no dump ships "
                 "a face service"
