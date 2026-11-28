@@ -1,0 +1,369 @@
+#!/usr/bin/env python3
+#
+# SPDX-FileCopyrightText: 2026 The LineageOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+"""Audit the face README device table against Motorola dump evidence.
+
+The device rows in aidl/face/README.md are easy to let drift when a codename
+is rebranded or a dump moves from HIDL to a different AIDL version.  This
+script checks the model and AIDL columns against tools/face-dump-evidence.json,
+which is checked in so the normal run needs no network access.
+
+Refresh the evidence from the public dumps with:
+
+    python3 tools/face_readme_audit.py --refresh
+
+A row that declares a face-isv service must also carry its `(AIDL N)` label, so
+an AIDL engine cannot be listed without its version.
+
+The script only reads the README and the evidence file.  It never edits either
+one; a refresh writes the evidence file and then audits the README against it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_README = ROOT / "aidl/face/README.md"
+DEFAULT_EVIDENCE = ROOT / "tools/face-dump-evidence.json"
+DEFAULT_DUMP_ROOT = "https://dumps.tadiphone.dev/dumps/motorola"
+USER_AGENT = "lineage-face-readme-audit/1.0"
+
+BRANCH_RE = re.compile(r"h=([A-Za-z0-9._%+-]+-release-keys)")
+AIDL_RE = re.compile(r"\(AIDL\s+(\d+)\)", re.IGNORECASE)
+SERVICE_RE = re.compile(r"face(?:@1\.0)?-service\.face-isv")
+AIDL_MANIFEST_RE = re.compile(r"face-default_(\d+)\.xml")
+AIDL_NDK_RE = re.compile(r"android\.hardware\.biometrics\.face-V(\d+)-ndk")
+AIDL_UNVERSIONED_RE = re.compile(
+    r"(?:face-default\.xml|android\.hardware\.biometrics\.face-V1-ndk)"
+)
+
+PROP_PATHS = (
+    ("product/etc/build.prop", "ro.product.product.model"),
+    ("system/system/build.prop", "ro.product.system.model"),
+    ("vendor/build.prop", "ro.product.vendor.model"),
+    ("odm/etc/build.prop", "ro.product.odm.model"),
+    ("system/build.prop", "ro.product.system.model"),
+)
+
+
+class AuditError(RuntimeError):
+    """A dump or README structure could not be read."""
+
+
+def fetch(url: str, *, timeout: float, attempts: int = 4) -> str | None:
+    """Fetch a URL, returning None only for a 404."""
+    last_error: Exception | None = None
+    for attempt in range(attempts):
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        delay = 1.5 * (attempt + 1)
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return response.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return None
+            if error.code == 429:
+                retry_after = error.headers.get("Retry-After")
+                delay = float(retry_after) if retry_after else 10.0 * (attempt + 1)
+            last_error = error
+        except (urllib.error.URLError, TimeoutError) as error:
+            last_error = error
+        if attempt + 1 < attempts:
+            time.sleep(delay)
+    raise AuditError(f"could not fetch {url}: {last_error}")
+
+
+def dump_url(root: str, codename: str, path: str, branch: str) -> str:
+    branch = urllib.parse.quote(branch, safe="")
+    path = urllib.parse.quote(path, safe="/")
+    return f"{root.rstrip('/')}/{codename}/plain/{path}?h={branch}"
+
+
+def choose_branch(branches: set[str]) -> str:
+    """Pick the newest user build, using the Android release number first."""
+    def key(branch: str) -> tuple[int, str]:
+        match = re.search(r"user-(\d+)", branch)
+        return (int(match.group(1)) if match else -1, branch)
+
+    return max(branches, key=key)
+
+
+def discover_branch(root: str, codename: str, timeout: float) -> str:
+    page = fetch(f"{root.rstrip('/')}/{codename}/", timeout=timeout)
+    if page is None:
+        raise AuditError(f"{codename}: dump directory not found")
+
+    branches = {
+        urllib.parse.unquote(branch) for branch in BRANCH_RE.findall(page)
+    }
+    if not branches:
+        raise AuditError(f"{codename}: no release-keys branch found")
+    return choose_branch(branches)
+
+
+def collect_device(
+    root: str, codename: str, timeout: float
+) -> dict[str, Any]:
+    branch = discover_branch(root, codename, timeout)
+
+    found: list[tuple[str, str]] = []
+    for path, key in PROP_PATHS:
+        text = fetch(dump_url(root, codename, path, branch), timeout=timeout)
+        if not text:
+            continue
+        for line in text.splitlines():
+            line = line.strip()
+            if not line.startswith(f"{key}="):
+                continue
+            model = line.split("=", 1)[1].strip()
+            if (
+                model
+                and " for arm64" not in model.lower()
+                and model.lower() != codename.lower()
+            ):
+                found.append((path, model))
+
+    # Product and system props carry the retail model.  Vendor/ODM props can
+    # carry a platform build name or a stale carrier model (dubai's vendor
+    # partition says moto g200 5G while product/system say motorola edge 30).
+    marketing_paths = {
+        "product/etc/build.prop",
+        "system/system/build.prop",
+        "system/build.prop",
+    }
+    models = [model for path, model in found if path in marketing_paths]
+    if not models:
+        models = [model for _path, model in found]
+    models = list(dict.fromkeys(models))
+    if not models:
+        raise AuditError(f"{codename}: no ro.product.*.model property")
+
+    all_files = fetch(
+        dump_url(root, codename, "all_files.txt", branch), timeout=timeout
+    )
+    if all_files is None:
+        raise AuditError(f"{codename}: all_files.txt not found")
+
+    aidl_services = sorted(
+        line.strip()
+        for line in all_files.splitlines()
+        if SERVICE_RE.search(line) and line.strip().startswith("vendor/bin/hw/")
+    )
+    versions = {
+        int(version) for version in AIDL_MANIFEST_RE.findall(all_files)
+    }
+    versions.update(int(version) for version in AIDL_NDK_RE.findall(all_files))
+
+    aidl = None
+    if aidl_services:
+        if not versions:
+            if not AIDL_UNVERSIONED_RE.search(all_files):
+                raise AuditError(
+                    f"{codename}: AIDL face service found but no version file"
+                )
+            versions = {1}
+        if len(versions) != 1:
+            raise AuditError(
+                f"{codename}: conflicting AIDL versions {sorted(versions)}"
+            )
+        aidl = next(iter(versions))
+
+    return {
+        "branch": branch,
+        "models": models,
+        "aidl": aidl,
+    }
+
+
+def refresh_evidence(
+    readme: Path, evidence_path: Path, root: str, timeout: float
+) -> None:
+    codenames = sorted({row["Codename"] for row in readme_rows(readme.read_text())})
+    devices: dict[str, Any] = {}
+    errors: list[str] = []
+
+    # The dump host rate-limits parallel clients (HTTP 429), so fetch serially.
+    for codename in codenames:
+        try:
+            devices[codename] = collect_device(root, codename, timeout)
+        except AuditError as error:
+            errors.append(str(error))
+
+    if errors:
+        raise AuditError("refresh failed:\n  " + "\n  ".join(sorted(errors)))
+
+    evidence = {
+        "generated_at": datetime.datetime.now(
+            datetime.timezone.utc
+        ).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "source": root,
+        "devices": dict(sorted(devices.items())),
+    }
+    evidence_path.write_text(json.dumps(evidence, indent=2) + "\n")
+
+
+def split_row(line: str) -> list[str]:
+    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+
+def is_separator(cells: list[str]) -> bool:
+    return bool(cells) and all(
+        re.fullmatch(r":?-{3,}:?", cell.replace(" ", "")) for cell in cells
+    )
+
+
+def readme_rows(text: str) -> list[dict[str, str]]:
+    """Return rows from Markdown tables that have Device and Codename columns."""
+    rows: list[dict[str, str]] = []
+    header: list[str] | None = None
+
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        if not line.lstrip().startswith("|"):
+            header = None
+            continue
+
+        cells = split_row(line)
+        if header is None:
+            header = cells
+            continue
+        if is_separator(cells) or len(cells) != len(header):
+            continue
+
+        row = dict(zip(header, cells))
+        if "Device" in row and "Codename" in row:
+            row["_line"] = str(line_number)
+            rows.append(row)
+
+    return rows
+
+
+def canonical_model(value: str) -> str:
+    value = value.lower().replace("motorola", "moto")
+    value = re.sub(r"\bg\s*\(\s*(\d+)\s*\)", r"g\1", value)
+    value = re.sub(r"\bedge\s*\(\s*(\d{4})\s*\)", r"edge \1", value)
+    value = re.sub(r"[^a-z0-9]+", " ", value)
+    return " ".join(value.split())
+
+
+def model_matches(device: str, evidence_model: str) -> bool:
+    alternatives = re.split(r"\s*/\s*", device)
+    expected = canonical_model(evidence_model)
+    return any(canonical_model(alternative) == expected for alternative in alternatives)
+
+
+def audit(readme: Path, evidence_path: Path) -> list[str]:
+    if not evidence_path.exists():
+        return [
+            f"{evidence_path}: missing; run "
+            f"`python3 {Path(__file__).relative_to(ROOT)} --refresh`"
+        ]
+
+    evidence = json.loads(evidence_path.read_text())
+    devices = evidence.get("devices", {})
+    failures: list[str] = []
+
+    for row in readme_rows(readme.read_text()):
+        line = row["_line"]
+        codename = row["Codename"].strip("`")
+        device = row["Device"]
+        service = row.get("Vendor face service", "")
+        evidence_device = devices.get(codename)
+
+        if evidence_device is None:
+            failures.append(
+                f"{readme}:{line}: {codename}: no evidence; refresh the audit"
+            )
+            continue
+
+        evidence_models = evidence_device.get("models", [])
+        if not any(model_matches(device, model) for model in evidence_models):
+            failures.append(
+                f"{readme}:{line}: {codename}: README model {device!r} "
+                f"does not match dump models {evidence_models!r} "
+                f"({evidence_device['branch']})"
+            )
+
+        expected_aidl = AIDL_RE.search(service)
+        if expected_aidl:
+            expected = int(expected_aidl.group(1))
+            actual = evidence_device.get("aidl")
+            if actual != expected:
+                failures.append(
+                    f"{readme}:{line}: {codename}: README says AIDL {expected}, "
+                    f"dump says {actual} ({evidence_device['branch']})"
+                )
+        elif SERVICE_RE.search(service):
+            failures.append(
+                f"{readme}:{line}: {codename}: README declares a face-isv "
+                "service but no (AIDL N) label"
+            )
+
+    return failures
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="re-fetch the dumps and rewrite the evidence file before auditing",
+    )
+    parser.add_argument(
+        "--readme", type=Path, default=DEFAULT_README, help="README to audit"
+    )
+    parser.add_argument(
+        "--evidence",
+        type=Path,
+        default=DEFAULT_EVIDENCE,
+        help="checked-in dump evidence JSON",
+    )
+    parser.add_argument(
+        "--dump-root",
+        default=DEFAULT_DUMP_ROOT,
+        help="tadiphone Motorola dump root",
+    )
+    parser.add_argument(
+        "--timeout", type=float, default=30.0, help="per-request timeout in seconds"
+    )
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    readme = args.readme.resolve()
+    evidence = args.evidence.resolve()
+
+    try:
+        if args.refresh:
+            refresh_evidence(readme, evidence, args.dump_root, args.timeout)
+        failures = audit(readme, evidence)
+    except (AuditError, json.JSONDecodeError) as error:
+        print(f"face README audit: {error}", file=sys.stderr)
+        return 1
+
+    if failures:
+        print("face README audit failed:", file=sys.stderr)
+        for failure in failures:
+            print(f"  {failure}", file=sys.stderr)
+        return 1
+
+    rows = len(readme_rows(readme.read_text()))
+    print(f"face README audit: {rows} rows match the dump evidence")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
