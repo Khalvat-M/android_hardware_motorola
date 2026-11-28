@@ -3,8 +3,8 @@
 `android.hardware.biometrics.face-service.motorola` is an AIDL V4
 `android.hardware.biometrics.face.IFace` implementation for Motorola devices.
 
-It is an AIDL front-end for the vendor's own face engine. On every Motorola
-device that supports face unlock, that engine is a HIDL 1.0
+It is an AIDL front-end for the vendor's own face engine. On the devices this
+package targets, that engine is a HIDL 1.0
 `android.hardware.biometrics.face@1.0` service which owns the trusted-app
 templates, the authenticator id and the lockout counter. The AIDL service
 forwards the session lifecycle to it, so the enrollment data the vendor stored
@@ -62,13 +62,18 @@ None of this makes the bridge wrong; it is simply the shorter-lived option.
 
 ## Device families
 
-The blobs split into five groups: the HIDL 1.0 engine this AIDL front-end
-drives, the AIDL engine that makes this package unnecessary, the newer
-`sm6375` devices that ship both, the `sm7435`/`parrot` family, whose devices
-ship either an AIDL engine or no engine at all, and the `sm8475`/`taro` family,
-whose devices ship Face3D libraries and models but no face engine service. The split
-is *not* about ArcSoft: ArcSoft is the name of the stock enrollment app
-(`MotoFaceUnlockArcSoft`), not the engine.
+`device/motorola` has trees for eight devices, and they split into three
+groups: the `sm7325` devices that ship the HIDL 1.0 engine this AIDL front-end
+drives, `rtwo` and `hiphi`, whose dumps ship the Face3D libraries but no face
+engine service, and `vantage`, whose face engine is the AIDL one this package
+would collide with. The split is *not* about ArcSoft: ArcSoft is the name of
+the stock enrollment app (`MotoFaceUnlockArcSoft`), not the engine.
+
+Devices without a tree there are out of scope, even where their dumps ship a
+face engine: whoever ports one cherry-picks the `device/motorola` commits into
+their own device and common trees and runs `extract-files` against their own
+dumps. The tables and the audit below cover only the devices those trees
+build.
 
 ### HIDL 1.0 face engine family
 
@@ -95,145 +100,42 @@ face HAL service and no `/vendor/etc/face3d` models, and its
 in `/media/themard/SSHD/blobs` do not expose a face engine to anything. This HAL
 therefore finds no HIDL service there and does not register a sensor.
 
-### `sm6375` (holi) family
-
-| Device | Codename | Vendor face service |
-| --- | --- | --- |
-| moto g84 5G | bangkk | `face@1.0-service.faceauth` |
-| moto edge 30 neo | miami | `face@1.0-service.faceauth` |
-| moto g stylus 5G (2022) | milanf | `face@1.0-service.faceauth` |
-| moto g82 5G / g71s | rhodep | `face@1.0-service.faceauth` |
-| moto g50 | ibiza | `face@1.0-service.faceauth` |
-| moto g stylus 5G | denver | `face@1.0-service.faceauth` |
-| moto g34 5G | fogos | `face@1.0-service.faceauth` and a Tetras `face@1.0-service.face-isv` (AIDL 1) |
-
-These seven inherit `sm6375-common` and set `TARGET_BOARD_PLATFORM := holi`. The
-HIDL engine is the same 47 KB shim as the sm7325 devices, byte for byte (sha1
-`94078c4af3e3d49ac030092ff2ffca6c353d8eb3`, rc service
-`vendor.face-hal-1-0-default`), so this HAL fronts it unchanged. None of them
-ships `libFace3D*` or `/vendor/etc/face3d`, which is the clearest evidence that
-the shim is not Face3D - the Face3D libraries belong to the camera pipeline.
-
-The gap is everything around the engine:
-
-* No `sm6375` device list extracts the engine, its rc or the four
-  `vendor.qti.hardware.secureprocessor.*@1.0` client libraries, so a build
-  starts this HAL, finds no engine and exits unregistered - the state `rtwo`,
-  `hiphi` and `xpeng` are in. `libcamera2ndk_vendor.so` follows the sm7325
-  rule: the extracted engine lists it in `shared_libs`, so the install closure
-  would bring in this tree's AIDL build.
-* Their dumps ship the four secureprocessor client libraries but no
-  `vendor.qti.hardware.secureprocessor@1.0` service binary, so the per-device
-  service entries the sm7325 devices use do not apply.
-* The dumped `libcamera2ndk_vendor.so` is the HIDL client (`NEED`s
-  `android.frameworks.cameraservice.service@2.0/2.1`), while the closure above
-  installs this tree's AIDL build. The `hal_face_engine` domain below grants
-  `find` on `fwk_camera_hwservice`, which the dumped HIDL client needs; the AIDL
-  build still fails in the vendor binder domain (see the prove-out section).
-* `holi` has no `vendor_biometricsface` domain: QTI defines that type only for
-  `kona`/`lahaina` and the newer SoC directories. On those the engine label
-  lives in `hardware/motorola/sepolicy/qti/vendor-face-engine`, which
-  `SEPolicy.mk` adds only where the type exists; on `holi` the equivalent
-  `hal_face_engine` domain and label in `vendor-face-engine-holi` replace it,
-  so adding the engine there no longer needs QTI's type.
-* `fogos` ships the Tetras AIDL service and a framework `IFace/default`
-  declaration in `system_ext/etc/vintf/manifest/face-default.xml`, so this
-  package must not be installed there.
-
-`MotoFaceUnlockArcSoft.apk` carries `libarcsoft_faceid.so` on the six devices
-that ship it, so the ArcSoft prove-out below applies to them; `fogos` ships
-`MotoFaceUnlock` without native libraries instead.
-
 ### AIDL engine (do not install this HAL)
 
 | Device | Codename | Vendor face service | Engine libraries |
 | --- | --- | --- | --- |
-| motorola edge 50 ultra | ctwo | `face-service.face-isv` (AIDL 3) and a legacy `face@1.0-service.face` | `libFace3D_hlos.so`, `libFace3DTA.so`, `libface3d_dev.so`, `/vendor/etc/tetras`; `TETRASAI` TA |
 | motorola signature | vantage | `face-service.face-isv` (AIDL 4) | `libFaceUnlock.so`, `/vendor/etc/tetras` |
-| moto g34 5G | fogos | `face@1.0-service.face-isv` (AIDL 1) plus a HIDL `face@1.0-service.faceauth` | no Tetras or Face3D engine library in the dump |
-| moto edge 50 fusion | cuscoi | `face-service.face-isv` (AIDL 1) | no Face3D libraries; `face-default_1.xml` declares `IFace/default` |
-| moto edge 2024 | avatrn | `face-service.face-isv` (AIDL 1) | no Face3D libraries; `face-default_1.xml` declares `IFace/default` |
 
-`ctwo` and `vantage` both ship the Tetras AIDL service, but only `vantage`
-ships `libFaceUnlock.so`; `ctwo`'s dump carries the Face3D libraries and
-`/vendor/etc/tetras` instead. Vantage has no ArcSoft face blobs because its face
-engine is Tetras.AI; the `libarcsoft_*` libraries on that device are camera
-post-processing only.
-
-These devices ship an AIDL `IFace` that registers
-`android.hardware.biometrics.face.IFace/default`. Installing this package
-alongside it would make two services claim the same instance, so it must not be
-added to their product.
-
-### `sm7435` (parrot) family
-
-`sm7435-common` devices set `TARGET_BOARD_PLATFORM := parrot`. LineageOS has two
-official users, `avatrn` and `genevn`; `cuscoi` has a community tree and a dump
-but no official product.
-
-`avatrn` and `cuscoi` ship a Tetras AIDL stack like vantage's: a
-`vendor/bin/hw/android.hardware.biometrics.face-service.face-isv` binary, an
-init script that creates `/data/vendor/.face` and `/data/vendor/tetras_data`,
-and `vendor/etc/vintf/manifest/face-default_1.xml` declaring `IFace/default`.
-There is no `face@1.0-service.faceauth`, no `libFace3D*` and no
-`/vendor/etc/face3d`. For `avatrn`, the current TheMuppets
-`avatrn`/`sm7435-common` trees do not extract the AIDL service either, so the
-official Lineage image contains neither a HIDL engine nor the stock AIDL
-service. This package must not be added to either device: it drives the HIDL
-engine, and if the stock AIDL service is ever extracted, the two would both
-claim `IFace/default`.
-
-`genevn` has no vendor face engine at all. Its dump carries
-`MotoFaceUnlockArcSoft.apk` with `libarcsoft_faceid.so` inside the APK, but no
-`face@1.0-service.faceauth`, no AIDL face service, no `libFace3D*` and no
-`/vendor/etc/face3d`. Installing this package would start a service that finds
-no engine, exits unregistered, and leaves the VINTF fragment advertising an
-instance that never appears; the ArcSoft probe also cannot load a library that
-only exists inside an APK.
-
-The sepolicy gap is the holi one again:
-`device/qcom/sepolicy_vndr/sm8450/qva/vendor/parrot` has no
-`hal_biometricsface.te`, and `SEPolicy.mk` adds `vendor-face-engine` only where
-that file exists and `vendor-face-engine-holi` only for `holi`, so `parrot`
-gets no engine label or domain. A `parrot` device that did ship the HIDL engine
-would leave it labelled `vendor_file`, with no init transition and no hwservice
-- the state holi was in before `vendor-face-engine-holi`. None of the current
-`sm7435` devices is such a device, so nothing breaks today, but a HIDL-engine
-`parrot` device needs a parrot equivalent of the holi domain first.
-
-One related caveat: `hardware/motorola/sepolicy/qti/vendor/file_contexts`
-labels `face-service.face-isv` as `hal_face_isv_exec` on every device. If the
-stock Tetras service is extracted on `avatrn`/`cuscoi`, it would run under the
-domain written for vantage, which creates the same two data directories, but
-that path has not been tested on `parrot`.
+`vantage` ships the Tetras AIDL service and `libFaceUnlock.so`, and no ArcSoft
+face blobs: its face engine is Tetras.AI, and the `libarcsoft_*` libraries on
+that device are camera post-processing only. Its AIDL `IFace` registers
+`android.hardware.biometrics.face.IFace/default`, so installing this package
+alongside it would make two services claim the same instance: it must not be
+added to that product.
 
 ### `sm8475` (taro) family
 
-`sm8475-common` devices set `TARGET_BOARD_PLATFORM := taro`. LineageOS has
-three official users, `bronco` (ThinkPhone), `eqs` (edge 30 ultra) and `zeekr`
-(Razr 40 Ultra); `hiphi` (edge 30 pro) inherits the same tree in this
-repository but is not in Hudson's current device list. `zeekr` has only a
-`lineage-23.2` device and vendor branch, so it is not a 24.0 target.
+`sm8475-common` devices set `TARGET_BOARD_PLATFORM := taro`. `hiphi` (moto edge
+30 pro) is this repository's 24.0 product on that tree.
 
-Their dumps carry the Face3D libraries, the
-`/vendor/etc/face3d/qcnn_concat_file_model-0324_2_encrypted` model and
+Its dump carries the Face3D libraries, the
+`/vendor/etc/face3d/qcnn_concat_file_model-0324_2_encrypted` model, the
+`vendor.qti.hardware.secureprocessor@1.0` service and
 `MotoFaceUnlockArcSoft.apk` with `libarcsoft_faceid.so` inside the APK, but no
 `face@1.0-service.faceauth`, no AIDL face service and no VINTF `IFace/default`
-declaration. The current TheMuppets `bronco`/`eqs` 24.0 trees and the `zeekr`
-23.2 tree likewise ship the Face3D libraries and model but no engine, as does
-the local `hiphi` vendor tree. This package would therefore start, find no
-`IBiometricsFace` and exit unregistered, leaving a VINTF fragment that
-advertises an instance which never appears; the ArcSoft probe also cannot load
-a library that only exists inside an APK. It must not be added unless an engine
-binary and its rc are found in a matching dump.
+declaration. The device tree already extracts the Face3D libraries and the
+model; this package would start, find no `IBiometricsFace` and exit
+unregistered, leaving a VINTF fragment that advertises an instance which never
+appears. It must not be added unless an engine binary and its rc turn up in
+`hiphi`'s own dump.
 
-Unlike `parrot`, the policy side is already in place:
+The policy side is already in place:
 `device/qcom/sepolicy_vndr/sm8450/qva/vendor/taro/hal_biometricsface.te` defines
 `vendor_biometricsface_exec`, and `SEPolicy.mk` therefore adds
 `vendor-face-engine` on `taro`. The missing piece is the engine and its init
-script, not the label or domain. There is also no AIDL face service to conflict
-with, so the failure mode is a dead advertised sensor rather than a duplicate
-`IFace/default`.
+script, not the label or domain, and since there is no AIDL face service to
+conflict with, the failure mode is a dead advertised sensor rather than a
+duplicate `IFace/default`.
 
 ## Blob requirements
 
@@ -258,14 +160,12 @@ and the binary is labelled `vendor_biometricsface_exec` by this repository's
 `file_contexts`. That type is QTI's and only exists on the SoCs whose qva policy
 defines it, so the label lives in
 `hardware/motorola/sepolicy/qti/vendor-face-engine` and `SEPolicy.mk` adds that
-directory only there. `holi` (the `sm6375` family) has no such type; it gets
-the equivalent `hal_face_engine` domain and label from
-`hardware/motorola/sepolicy/qti/vendor-face-engine-holi`, which `SEPolicy.mk`
-adds on that platform. No other per-device sepolicy or product rule is needed.
-The engine
-and its script go in the per-device list of every device whose dump has them
-(`berlin`, `berlna`, `dubai` and `tundra`), because they are tied to that
-device's AIDL package:
+directory only there. On `holi`, whose QTI policy has no such type, the sibling
+`hardware/motorola/sepolicy/qti/vendor-face-engine-holi` supplies an equivalent
+`hal_face_engine` domain instead. No other per-device sepolicy or product rule
+is needed. The engine and its script go in the per-device list of every device
+whose dump has them (`berlin`, `berlna`, `dubai` and `tundra`), because they
+are tied to that device's AIDL package:
 
 ```make
 # Face
@@ -323,10 +223,9 @@ ships the same files and takes them from `sm8550-common`; `hiphi` keeps its own
 copy, which is a different build. Neither this HAL nor their camera HAL links
 them. Missing models do not stop the engine from registering.
 
-The `sm6375` family is the proof that the shim is not Face3D: it ships no
-Face3D library and no `/vendor/etc/face3d` directory, yet runs the same
-byte-identical shim. Describing that engine as a "Qualcomm Face3D HIDL shim",
-as this repository's sepolicy comment used to, was wrong.
+The shim is not Face3D: its `DT_NEEDED` list has no Face3D entry. Describing
+that engine as a "Qualcomm Face3D HIDL shim", as this repository's sepolicy
+comment used to, was wrong.
 
 `MotoFaceUnlockArcSoft.apk` does carry ArcSoft's own JNI libraries
 (`lib/arm64/libarcsoft_faceid.so`, `libarcsoft-lib.so`, `libmpbase.so`), but
@@ -341,66 +240,18 @@ LineageOS does not use that app.
 | berlna | yes | no | yes |
 | dubai | yes | no | yes |
 | tundra | yes | no | yes |
-| bronco, eqs, zeekr, hiphi | no | `qcnn_concat_file_model-0324_2_encrypted` | no |
+| hiphi | no | `qcnn_concat_file_model-0324_2_encrypted` | yes |
 | rtwo | no | no | no |
 | xpeng | no | no | yes |
-| bangkk, miami, milanf, rhodep, ibiza, denver | yes, same binary | no | libraries only |
-| fogos | yes, same binary + AIDL `face-isv` | no | libraries only |
-| avatrn | AIDL `face-isv` only | no | yes |
-| cuscoi | AIDL `face-isv` only | no | yes |
-| genevn | no | no | yes |
 
-`libraries only` means the four secureprocessor client libraries ship but the
-`vendor.qti.hardware.secureprocessor@1.0` service binary does not.
-
-`bronco`, `eqs`, `zeekr`, `hiphi`, `rtwo`, `xpeng` and `genevn` have neither
-the HIDL engine binary nor its init script, so none of those products installs
-this package: with no `IBiometricsFace` to talk to, the service would exit
-immediately and its VINTF fragment would advertise an instance that never
-appears. Face unlock on them
+`hiphi`, `rtwo` and `xpeng` have neither the HIDL engine binary nor its init
+script, so none of those products installs this package: with no
+`IBiometricsFace` to talk to, the service would exit immediately and its VINTF
+fragment would advertise an instance that never appears. Face unlock on them
 needs a dump that ships the engine (or a verified copy of the engine and its
 script from a matching Motorola build) before the package can be added. `rtwo`
 additionally has no `/vendor/etc/face3d` directory, so even a native Face3D
-backend would have no models to load. `avatrn` and `cuscoi` are different: they
-do ship a face engine, but it is the AIDL one, so this package is the wrong
-front-end and must not be installed.
-
-### Dumps with a face engine this repository does not target
-
-The dumps also ship face services for devices this repository has no tree for,
-so the tables above do not cover them. They are listed so the audit can tell an
-unported dump from a regression: a dump that ships a face service and appears
-in neither a table nor this list fails the audit.
-
-* the HIDL 1.0 shim, `face@1.0-service.faceauth`: `corfur`, `cypfq`, `penang`,
-  `pnangn`, `rhodec`, `rhodei`.
-* the Tetras AIDL engine, `face-service.face-isv`: `aito`, `avr`, `blanc`,
-  `cusco`, `cybert`, `kansas`, `leap`, `lhotse`, `malmo`, `masera`, `merc`,
-  `mumba`, `naples`, `nevada`, `paros`, `roadstr`, `scout`, `sydnyl`, `vegas`,
-  `vienna`, `wukong`.
-* the Tetras AIDL engine and a legacy `face@1.0-service.face`: `arcfox`,
-  `marvel`, `stkhlm`.
-* vendor face services outside `android.hardware.biometrics`: `cancun`,
-  `cyprus64`, `lion`, `m170`, `penangf`.
-* the Tinno face unlock HAL, `vendor.tinno.hardware.faceunlock@1.0-service`:
-  `pokerp`.
-
-### Engines behind those dumps
-
-The audit records the engine behind each of those services too, so an engine
-that is neither Face3D nor Tetras is not silently missed. Spreadtrum's face ID
-engine (`libsprdfaceid.so`) and its Trusty bridge (`libfaceid_ca.so`) ship in
-`vendor/lib` on `cancun`, `cyprus64`, `lion` and `m170`; Megvii's unlock engine
-(`libMegviiUnlock.so` with `libmegface.so` and `libmegface-new.so`) ships on
-`pokerp` behind its `vendor.tinno.hardware.faceunlock@1.0-service`; and
-ArcSoft's face ID SDK (`libarcsoft_faceid.so`) sits in `vendor/lib64` on
-`penangf`, `hawaiip`, `hawaiipl` and `java`, where on `penangf` the MediaTek
-face service links it directly instead of the stock app loading it from its
-own APK. The face detection, analysis and pose libraries those dumps also
-carry (`libFaceDetectV3*`, `libfacealgapi.so`, `libfaceanalyze_SDK.so`,
-`libfacepose.so`) are camera-pipeline stages, not engines, and the audit
-leaves them out. None of these devices is one this repository targets, and
-none of them ships `libFace3D*`, so the tables above are unaffected.
+backend would have no models to load.
 
 ## Integration
 
@@ -417,11 +268,10 @@ HIDL face entry in its manifest. The vendor service is still started by its own
 
 The AIDL service's sepolicy domain and executable label live in
 `hardware/motorola/sepolicy/qti/vendor`, so no per-device sepolicy is needed for
-it. The vendor engine's label is separate: `vendor-face-engine` on platforms whose
-QTI policy defines `vendor_biometricsface_exec`, and `vendor-face-engine-holi`
-with the equivalent `hal_face_engine` domain on `holi`. On `parrot` (the
-`sm7435` family) QTI defines neither type and `SEPolicy.mk` currently adds no
-engine label at all; see the `sm7435` section.
+it. The vendor engine's label is separate: `vendor-face-engine` on platforms
+whose QTI policy defines `vendor_biometricsface_exec`, and
+`vendor-face-engine-holi` with the equivalent `hal_face_engine` domain on
+`holi`, where it does not.
 
 The framework already runs face in AIDL mode on these devices because
 `config_biometric_sensors` has no face entry, so no overlay change is required.
@@ -481,8 +331,7 @@ above.
   caches keeps matching the id the engine puts into authentication tokens.
 * A native backend (driving `libFace3D_hlos.so` or `libFaceUnlock.so` directly)
   is not implemented. It would be needed for devices that ship the engine but no
-  service, such as the `rtwo` dumps above or the `sm6375` family, and would
-  require the proprietary
+  service, such as the `rtwo` dumps above, and would require the proprietary
   Face3D command-ticket and SCVE image ABI. On `rtwo` it would still have no
   models to load: the dumps ship no `/vendor/etc/face3d`.
 

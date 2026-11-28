@@ -41,12 +41,6 @@ ISV = "android.hardware.biometrics.face-service.face-isv"
 SHIM = "android.hardware.biometrics.face@1.0-service.faceauth"
 FACE3D = ["libFace3DTA.so", "libFace3D_hlos.so", "libface3d_dev.so"]
 
-UNTARGETED = (
-    "\n### Dumps with a face engine this repository does not target\n"
-    "\n"
-    "* the shim, `face@1.0-service.faceauth`: `corfur`.\n"
-)
-
 
 class AuditTest(unittest.TestCase):
     def audit(
@@ -227,37 +221,18 @@ class AuditTest(unittest.TestCase):
             "| motorola signature | vantage "
             "| `face-service.face-isv` (AIDL 4) | none |",
             {"vantage": [ISV], "pokerp": [name]},
-            "\n### Dumps with a face engine this repository does not target\n"
-            "\n* the Tinno face unlock HAL, "
-            "`vendor.tinno.hardware.faceunlock@1.0-service`: `pokerp`.\n",
         )
         self.assertEqual(failures, [])
 
-    def test_untabulated_dump_fails(self):
+    def test_untabulated_dump_is_ignored(self):
+        # Only devices this repository builds are documented; other dumps are
+        # survey data, so their engines must not fail the audit.
         failures = self.audit(
             "| moto g200 5G | xpeng | none | none |",
-            {"xpeng": [], "corfur": [SHIM]},
-        )
-        self.assertEqual(len(failures), 1, failures)
-        self.assertIn("corfur", failures[0])
-        self.assertIn("no row", failures[0])
-
-    def test_untargeted_dump_passes(self):
-        failures = self.audit(
-            "| moto g200 5G | xpeng | none | none |",
-            {"xpeng": [], "corfur": [SHIM]},
-            UNTARGETED,
+            {"xpeng": [], "corfur": [SHIM], "pokerp": [SHIM]},
+            face_libraries={"xpeng": [], "corfur": [], "pokerp": FACE3D},
         )
         self.assertEqual(failures, [])
-
-    def test_untargeted_codename_without_dump_fails(self):
-        failures = self.audit(
-            "| moto g200 5G | xpeng | none | none |",
-            {"xpeng": []},
-            UNTARGETED,
-        )
-        self.assertEqual(len(failures), 1, failures)
-        self.assertIn("no dump ships a face service", failures[0])
 
 
 class FetchTest(unittest.TestCase):

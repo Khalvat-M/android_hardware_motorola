@@ -17,14 +17,14 @@ Refresh the evidence from the public dumps with:
     python3 tools/face_readme_audit.py --refresh
 
 The refresh reads the face services and engine libraries of every Motorola dump
-(about 200, so it takes several minutes) and fails when a dump ships a face
-service that the README neither tables nor lists as untargeted.  The engine
-list covers every stack the dumps ship: Qualcomm's Face3D and Tetras,
-Spreadtrum's face ID, Megvii's unlock engine and ArcSoft's
-libarcsoft_faceid.so.  The Vendor face service and Engine libraries cells of
-every row are checked in both directions: a name in a cell must be shipped by
-the dump, and every binary or library the dump ships must be named in the
-cell.  A row that declares a
+(about 200, so it takes several minutes) and writes them to the evidence.  The
+README documents only the devices this repository builds, so a dump with no row
+is survey data, not a failure.  The engine list covers every stack the dumps
+ship: Qualcomm's Face3D and Tetras, Spreadtrum's face ID, Megvii's unlock engine
+and ArcSoft's libarcsoft_faceid.so.  The Vendor face service and Engine
+libraries cells of every row are checked in both directions: a name in a cell
+must be shipped by the dump, and every binary or library the dump ships must be
+named in the cell.  A row that declares a
 face-isv service must also carry its `(AIDL N)` label, so an AIDL engine cannot
 be listed without its version.
 
@@ -88,7 +88,6 @@ AIDL_NDK_RE = re.compile(r"android\.hardware\.biometrics\.face-V(\d+)-ndk")
 AIDL_UNVERSIONED_RE = re.compile(
     r"(?:face-default\.xml|android\.hardware\.biometrics\.face-V1-ndk)"
 )
-UNTARGETED_HEADING = "Dumps with a face engine this repository does not target"
 
 PROP_PATHS = (
     ("product/etc/build.prop", "ro.product.product.model"),
@@ -373,23 +372,6 @@ def readme_rows(text: str) -> list[dict[str, str]]:
     return rows
 
 
-def untargeted_codenames(text: str) -> dict[str, int]:
-    """Codenames the README lists as dumps with a face engine it does not target."""
-    names: dict[str, int] = {}
-    in_section = False
-
-    for line_number, line in enumerate(text.splitlines(), start=1):
-        if line.startswith("#"):
-            in_section = UNTARGETED_HEADING in line
-            continue
-        if not in_section:
-            continue
-        for name in re.findall(r"`([a-z0-9_]+)`", line):
-            names.setdefault(name, line_number)
-
-    return names
-
-
 def canonical_model(value: str) -> str:
     value = value.lower().replace("motorola", "moto")
     value = re.sub(r"\bg\s*\(\s*(\d+)\s*\)", r"g\1", value)
@@ -484,8 +466,6 @@ def audit(readme: Path, evidence_path: Path) -> list[str]:
     libraries_by_dump = evidence.get("face_libraries", {})
     text = readme.read_text()
     rows = readme_rows(text)
-    listed = {row["Codename"] for row in rows}
-    untargeted = untargeted_codenames(text)
     failures: list[str] = []
 
     for row in rows:
@@ -548,24 +528,6 @@ def audit(readme: Path, evidence_path: Path) -> list[str]:
                     row.get("Engine libraries", ""),
                     libraries_by_dump[codename],
                 )
-            )
-
-    for codename in sorted(set(services_by_dump) - listed - set(untargeted)):
-        failures.append(
-            f"{readme}: {codename}: dump ships {services_by_dump[codename]!r} "
-            "but the README has no row; table it or list it as untargeted"
-        )
-
-    for codename, line in sorted(untargeted.items()):
-        if codename in listed:
-            failures.append(
-                f"{readme}:{line}: {codename}: both a table row and the "
-                "untargeted list"
-            )
-        if codename not in services_by_dump:
-            failures.append(
-                f"{readme}:{line}: {codename}: untargeted but no dump ships "
-                "a face service"
             )
 
     return failures
