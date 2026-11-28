@@ -63,7 +63,7 @@ None of this makes the bridge wrong; it is simply the shorter-lived option.
 ## Device families
 
 The blobs split into five groups: the HIDL 1.0 engine this AIDL front-end
-drives, the AIDL 4 engine that makes this package unnecessary, the newer
+drives, the AIDL engine that makes this package unnecessary, the newer
 `sm6375` devices that ship both, the `sm7435`/`parrot` family, whose devices
 ship either an AIDL engine or no engine at all, and the `sm8475`/`taro` family,
 whose devices ship Face3D libraries and models but no face engine service. The split
@@ -76,11 +76,11 @@ is *not* about ArcSoft: ArcSoft is the name of the stock enrollment app
 | --- | --- | --- | --- |
 | moto edge 20 | berlin | `face@1.0-service.faceauth` | same Face3D libraries, from `sm7325-common` |
 | moto edge (2021) | berlna | `face@1.0-service.faceauth` | same Face3D libraries, from `sm7325-common` |
-| moto edge 30 fusion / g stylus 5G | dubai | `face@1.0-service.faceauth` | `libFace3D_hlos.so`, `libFace3DTA.so`, `libface3d_dev.so`, from `sm7325-common` |
+| moto g200 5G | dubai | `face@1.0-service.faceauth` | `libFace3D_hlos.so`, `libFace3DTA.so`, `libface3d_dev.so`, from `sm7325-common` |
 | moto edge 40 pro | rtwo | none shipped in the RETUS/RETCN dumps | same Face3D libraries, from `sm8550-common` |
 | moto edge 30 pro | hiphi | none in the Android 12/13 dumps | same Face3D libraries and the `face3d` model, own copy |
-| moto edge 50 pro | tundra | `face@1.0-service.faceauth` | same Face3D libraries, from `sm7325-common` |
-| moto g82 | xpeng | none in either Android 12 dump | same Face3D libraries, from `sm7325-common` |
+| moto edge 30 fusion | tundra | `face@1.0-service.faceauth` | same Face3D libraries, from `sm7325-common` |
+| moto g200 5G | xpeng | none in either Android 12 dump | same Face3D libraries, from `sm7325-common` |
 
 `libFace3D_hlos.so` is Qualcomm's Face3D engine
 (`vendor/qcom/proprietary/biometrics/face3d-noship/.../FaceAuthManager_impl.cpp`
@@ -105,7 +105,7 @@ therefore finds no HIDL service there and does not register a sensor.
 | moto g82 5G / g71s | rhodep | `face@1.0-service.faceauth` |
 | moto g50 | ibiza | `face@1.0-service.faceauth` |
 | moto g stylus 5G | denver | `face@1.0-service.faceauth` |
-| moto g 5G 2024 | fogos | `face@1.0-service.faceauth` and a Tetras `face-isv` |
+| moto g34 5G | fogos | `face@1.0-service.faceauth` and a Tetras `face-isv` |
 
 These seven inherit `sm6375-common` and set `TARGET_BOARD_PLATFORM := holi`. The
 HIDL engine is the same 47 KB shim as the sm7325 devices, byte for byte (sha1
@@ -144,15 +144,15 @@ The gap is everything around the engine:
 that ship it, so the ArcSoft prove-out below applies to them; `fogos` ships
 `MotoFaceUnlock` without native libraries instead.
 
-### AIDL 4 engine (do not install this HAL)
+### AIDL engine (do not install this HAL)
 
 | Device | Codename | Vendor face service | Engine libraries |
 | --- | --- | --- | --- |
-| moto edge 60 / canyon | CTWO | `face-service.face-isv` (AIDL 4) and a legacy `face@1.0-service.face` | `libFaceUnlock.so` (Tetras.AI / AISV), `TETRASAI` TA |
-| moto edge 70 | vantage | `face-service.face-isv` (AIDL 4) | `libFaceUnlock.so`, `/vendor/etc/tetras` |
-| moto g 5G 2024 | fogos | `face@1.0-service.face-isv` (AIDL 4) plus a HIDL `face@1.0-service.faceauth` | no `libFaceUnlock.so` in the dump |
-| moto edge 50 fusion | cuscoi | `face-service.face-isv` (AIDL 4) | no Face3D libraries; `face-default_1.xml` declares `IFace/default` |
-| moto edge 2024 | avatrn | `face-service.face-isv` (AIDL 4) | no Face3D libraries; `face-default_1.xml` declares `IFace/default` |
+| motorola edge 50 ultra | ctwo | `face-service.face-isv` (AIDL 3) and a legacy `face@1.0-service.face` | `libFaceUnlock.so` (Tetras.AI / AISV), `TETRASAI` TA |
+| motorola signature | vantage | `face-service.face-isv` (AIDL 4) | `libFaceUnlock.so`, `/vendor/etc/tetras` |
+| moto g34 5G | fogos | `face@1.0-service.face-isv` (AIDL 1) plus a HIDL `face@1.0-service.faceauth` | no `libFaceUnlock.so` in the dump |
+| moto edge 50 fusion | cuscoi | `face-service.face-isv` (AIDL 1) | no Face3D libraries; `face-default_1.xml` declares `IFace/default` |
+| moto edge 2024 | avatrn | `face-service.face-isv` (AIDL 1) | no Face3D libraries; `face-default_1.xml` declares `IFace/default` |
 
 Vantage has no ArcSoft face blobs because its face engine is Tetras.AI; the
 `libarcsoft_*` libraries on that device are camera post-processing only.
@@ -168,7 +168,7 @@ added to their product.
 official users, `avatrn` and `genevn`; `cuscoi` has a community tree and a dump
 but no official product.
 
-`avatrn` and `cuscoi` ship a Tetras AIDL 4 stack like vantage's: a
+`avatrn` and `cuscoi` ship a Tetras AIDL stack like vantage's: a
 `vendor/bin/hw/android.hardware.biometrics.face-service.face-isv` binary, an
 init script that creates `/data/vendor/.face` and `/data/vendor/tetras_data`,
 and `vendor/etc/vintf/manifest/face-default_1.xml` declaring `IFace/default`.
@@ -359,7 +359,7 @@ needs a dump that ships the engine (or a verified copy of the engine and its
 script from a matching Motorola build) before the package can be added. `rtwo`
 additionally has no `/vendor/etc/face3d` directory, so even a native Face3D
 backend would have no models to load. `avatrn` and `cuscoi` are different: they
-do ship a face engine, but it is the AIDL 4 one, so this package is the wrong
+do ship a face engine, but it is the AIDL one, so this package is the wrong
 front-end and must not be installed.
 
 ## Integration
