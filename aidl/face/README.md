@@ -69,13 +69,13 @@ the name of the stock enrollment app (`MotoFaceUnlockArcSoft`), not the engine.
 
 | Device | Codename | Vendor face service | Engine libraries |
 | --- | --- | --- | --- |
-| moto edge 20 | berlin | `face@1.0-service.faceauth` | same Face3D libraries |
-| moto edge (2021) | berlna | `face@1.0-service.faceauth` | same Face3D libraries |
-| moto edge 30 fusion / g stylus 5G | dubai | `face@1.0-service.faceauth` | `libFace3D_hlos.so`, `libFace3DTA.so`, `libface3d_dev.so` |
-| moto edge 40 pro | rtwo | none shipped in the RETUS/RETCN dumps | same Face3D libraries |
-| moto edge 50 ultra | hiphi | none in the 14 U1SHS34.1 RETAIL dump | same Face3D libraries and the `face3d` model |
-| moto edge 50 pro | tundra | `face@1.0-service.faceauth` | same Face3D libraries |
-| moto g82 | xpeng | none in either Android 12 dump | same Face3D libraries |
+| moto edge 20 | berlin | `face@1.0-service.faceauth` | same Face3D libraries, from `sm7325-common` |
+| moto edge (2021) | berlna | `face@1.0-service.faceauth` | same Face3D libraries, from `sm7325-common` |
+| moto edge 30 fusion / g stylus 5G | dubai | `face@1.0-service.faceauth` | `libFace3D_hlos.so`, `libFace3DTA.so`, `libface3d_dev.so`, from `sm7325-common` |
+| moto edge 40 pro | rtwo | none shipped in the RETUS/RETCN dumps | same Face3D libraries, from `sm8550-common` |
+| moto edge 50 ultra | hiphi | none in the 14 U1SHS34.1 RETAIL dump | same Face3D libraries and the `face3d` model, own copy |
+| moto edge 50 pro | tundra | `face@1.0-service.faceauth` | same Face3D libraries, from `sm7325-common` |
+| moto g82 | xpeng | none in either Android 12 dump | same Face3D libraries, from `sm7325-common` |
 
 `libFace3D_hlos.so` is Qualcomm's Face3D engine
 (`vendor/qcom/proprietary/biometrics/face3d-noship/.../FaceAuthManager_impl.cpp`
@@ -84,7 +84,8 @@ talks to `libFace3DTA.so` plus the QSEECom trusted app. The Motorola service is
 a separate 47 KB HIDL shim that captures through the camera2 NDK and has no
 Face3D dependency of its own; this HAL replaces only that shim.
 
-`rtwo`'s blobs contain the Face3D libraries but no face HAL service and its
+`rtwo`'s blobs contain the Face3D libraries (shipped by `sm8550-common`) but no
+face HAL service and no `/vendor/etc/face3d` models, and its
 `MotoFaceUnlockArcSoft.apk` has no native libraries, so the RETUS/RETCN builds
 in `/media/themard/SSHD/blobs` do not expose a face engine to anything. This HAL
 therefore finds no HIDL service there and does not register a sensor.
@@ -172,10 +173,11 @@ The engine does not link the Face3D libraries and does not read
 the secureprocessor clients and the camera2 NDK. `libFace3D_hlos.so` is what
 reads `/vendor/etc/face3d/qcnn_concat_file_model-0324_2_encrypted` and
 `..._QCNN_64_eye_liveness_i8_encrypted`, and it belongs to the stock camera/face
-pipeline, which is why `dubai`, `tundra`, `hiphi`, `rtwo` and `xpeng` list it.
-`berlin` and `berlna` carry it in their dumps but do not list it, and neither
-this HAL nor their camera HAL links it. Missing models do not stop the engine
-from registering.
+pipeline. Every sm7325 device ships the same three libraries, so `berlin`,
+`berlna`, `dubai`, `tundra` and `xpeng` take them from `sm7325-common`; `rtwo`
+ships the same files and takes them from `sm8550-common`; `hiphi` keeps its own
+copy, which is a different build. Neither this HAL nor their camera HAL links
+them. Missing models do not stop the engine from registering.
 
 `MotoFaceUnlockArcSoft.apk` does carry ArcSoft's own JNI libraries
 (`lib/arm64/libarcsoft_faceid.so`, `libarcsoft-lib.so`, `libmpbase.so`), but
@@ -191,15 +193,17 @@ LineageOS does not use that app.
 | dubai | yes | no | yes |
 | tundra | yes | no | yes |
 | hiphi | no | `qcnn_concat_file_model-0324_2_encrypted` | no |
+| rtwo | no | no | no |
 | xpeng | no | no | yes |
 
-`hiphi` and `xpeng` have neither the engine binary nor its init script, so
-neither product installs this package: with no `IBiometricsFace` to talk to, the
-service would exit immediately and its VINTF fragment would advertise an
-instance that never appears. Face unlock on those two needs a dump that ships
-the engine (or a verified copy of the engine and its script from a matching
-Motorola build) before the package can be added. `rtwo` is in the same state:
-Face3D libraries only, and no package.
+`hiphi`, `rtwo` and `xpeng` have neither the engine binary nor its init script,
+so none of those products installs this package: with no `IBiometricsFace` to
+talk to, the service would exit immediately and its VINTF fragment would
+advertise an instance that never appears. Face unlock on them needs a dump that
+ships the engine (or a verified copy of the engine and its script from a
+matching Motorola build) before the package can be added. `rtwo` additionally
+has no `/vendor/etc/face3d` directory, so even a native Face3D backend would
+have no models to load.
 
 ## Integration
 
@@ -232,9 +236,10 @@ The framework already runs face in AIDL mode on these devices because
   as unsupported). It returns the engine's current id so the value the framework
   caches keeps matching the id the engine puts into authentication tokens.
 * A native backend (driving `libFace3D_hlos.so` or `libFaceUnlock.so` directly)
-  is not implemented. It is only needed for devices that ship the engine but no
+  is not implemented. It would be needed for devices that ship the engine but no
   service, such as the `rtwo` dumps above, and would require the proprietary
-  Face3D command-ticket and SCVE image ABI.
+  Face3D command-ticket and SCVE image ABI. On `rtwo` it would still have no
+  models to load: the dumps ship no `/vendor/etc/face3d`.
 
 ## Layout
 
