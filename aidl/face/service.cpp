@@ -10,24 +10,13 @@
 #include <android/binder_process.h>
 
 #include <cstdlib>
-#include <cstring>
 #include <string>
 
-#include "ArcFiProbe.h"
 #include "Face.h"
 
 using aidl::android::hardware::biometrics::face::Face;
 
-int main(int argc, char** argv) {
-    // The ArcSoft prove-out is a service of its own so it can be run on demand:
-    //   adb root && adb shell setprop ctl.start vendor.face-arcprobe-motorola
-    // It only logs, and it is a no-op on devices that do not ship
-    // libarcsoft_faceid.so, so the exit status stays 0 either way.
-    if (argc > 1 && std::strcmp(argv[1], "--probe") == 0) {
-        aidl::android::hardware::biometrics::face::arcfi::probe();
-        return 0;
-    }
-
+int main() {
     ABinderProcess_setThreadPoolMaxThreadCount(0);
 
     std::shared_ptr<Face> face = ndk::SharedRefBase::make<Face>();

@@ -263,8 +263,15 @@ Add the package to the product that has the HIDL face service:
 
 ```make
 PRODUCT_PACKAGES += \
+    android.hardware.biometrics.face-arcprobe.motorola \
     android.hardware.biometrics.face-service.motorola
 ```
+
+The probe ships in a second package,
+`android.hardware.biometrics.face-arcprobe.motorola`: it installs only the
+`vendor.face-arcprobe-motorola` service and no VINTF fragment, so a device with
+the ArcSoft SDK but no engine to front (`rtwo`) carries it without advertising
+an instance. Devices with the engine ship both.
 
 The VINTF fragment is installed by the package; the device no longer needs a
 HIDL face entry in its manifest. The vendor service is still started by its own
@@ -291,10 +298,10 @@ NV21 frame. Nothing is registered and no template is stored.
 `rtwo` is the device the probe was written for: its vendor image already carries
 `/vendor/lib64/libarcsoft_faceid.so` (46 MB, extracted from
 `MotoFaceUnlockArcSoft.apk`) and `/vendor/lib64/libmpbase.so`, so it has an SDK
-to load. The package is not in rtwo's product today, so a probe run takes a
-build that adds it to `device/motorola/rtwo`; that build also installs the
-VINTF fragment advertising an instance rtwo has no engine for. Use it as a test
-build, not as rtwo's release configuration. Where the SDK is missing the probe
+to load. The probe is its own package,
+`android.hardware.biometrics.face-arcprobe.motorola`, which installs only the
+oneshot service and no VINTF fragment, so rtwo carries it without advertising
+an `IFace` instance it has no engine for. Where the SDK is missing the probe
 logs `ArcSoft: SDK not installed on this device` and exits.
 
 The probe takes no live frame. `camera2ndk_vendor` looks up
@@ -357,6 +364,7 @@ HidlFace.cpp, .h    client for the vendor HIDL 1.0 face service
 Mapping.h           HIDL/AIDL enum mapping and hw_auth_token serialization
 service.cpp         service entry point
 ArcFiProbe.cpp, .h  log-only prove-out of the ArcSoft FaceID SDK rtwo's stock app ships
+ArcProbe.cpp        entry point for the standalone probe package
 ```
 
 The AIDL plumbing follows the shape of the OnePlus face HAL
