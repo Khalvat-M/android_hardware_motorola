@@ -33,7 +33,7 @@ bool Face::init() {
     }
 
     // No HIDL engine, so this is a device without a face service (rtwo, hiphi,
-    // xpeng). The ArcSoft FaceID prove-out is not run here: it is a separate
+    // xpeng). The ArcSoft FaceID probe is a package of its own, with a disabled
     // oneshot service, so it can be repeated from adb without a reboot:
     //   adb root && adb shell setprop ctl.start vendor.face-arcprobe-motorola
     return false;

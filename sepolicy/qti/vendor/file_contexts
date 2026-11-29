@@ -145,6 +145,7 @@
 
 # Face HAL (AIDL front-end for the vendor face engine)
 /(vendor|system/vendor)/bin/hw/android\.hardware\.biometrics\.face-service\.motorola    u:object_r:hal_face_motorola_exec:s0
+/(vendor|system/vendor)/bin/hw/android\.hardware\.biometrics\.face-arcprobe\.motorola    u:object_r:hal_face_motorola_exec:s0
 
 # The vendor face engine's label is in ../vendor-face-engine/: it uses QTI's
 # vendor_biometricsface_exec, a type that does not exist on every platform that

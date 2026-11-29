@@ -14,7 +14,6 @@ cc_binary {
     // which the LLNDK libnativewindow does not export to a vendor module.
     header_libs: ["libnativewindow_headers"],
     srcs: [
-        "ArcFiProbe.cpp",
         "Face.cpp",
         "HidlFace.cpp",
         "Session.cpp",
@@ -28,7 +27,6 @@ cc_binary {
         "android.hardware.biometrics.face@1.0",
         "libbase",
         "libbinder_ndk",
-        "libdl",
         "libhidlbase",
         "liblog",
         // Required by the generated FaceEnrollOptions code, whose Surface
@@ -37,5 +35,25 @@ cc_binary {
         // Not a leftover of the dropped capture path - keep it.
         "libnativewindow",
         "libutils",
+    ],
+}
+
+// The ArcSoft prove-out is a package of its own: it only needs the SDK it
+// dlopen()s, so a device that ships the SDK but no face engine (rtwo) can run
+// it without the AIDL HAL and without its IFace/default manifest fragment.
+cc_binary {
+    name: "android.hardware.biometrics.face-arcprobe.motorola",
+    init_rc: ["android.hardware.biometrics.face-arcprobe.motorola.rc"],
+    vendor: true,
+    relative_install_path: "hw",
+    cpp_std: "gnu++20",
+    srcs: [
+        "ArcFiProbe.cpp",
+        "ArcProbe.cpp",
+    ],
+    shared_libs: [
+        "libbase",
+        "libdl",
+        "liblog",
     ],
 }
