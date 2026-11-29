@@ -1,21 +1,7 @@
 {
-  "generated_at": "2026-11-28T20:50:18Z",
+  "generated_at": "2026-11-29T00:03:50Z",
   "source": "https://dumps.tadiphone.dev/dumps/motorola",
   "devices": {
-    "avatrn": {
-      "branch": "user-16-SUANS32HV-W1-ST33-2f80b-release-keys",
-      "models": [
-        "motorola edge 2024"
-      ],
-      "aidl": 1
-    },
-    "bangkk": {
-      "branch": "user-15-V1TC35H.88-16-c3b1cd-release-keys",
-      "models": [
-        "moto g84 5G"
-      ],
-      "aidl": null
-    },
     "berlin": {
       "branch": "user-13-T1RGS33.135-109-9-26-9b56cc-release-keys",
       "models": [
@@ -30,27 +16,6 @@
       ],
       "aidl": null
     },
-    "ctwo": {
-      "branch": "user-17-UUV34HV-A171-ST8-e4f654-release-keys",
-      "models": [
-        "motorola edge 50 ultra"
-      ],
-      "aidl": 3
-    },
-    "cuscoi": {
-      "branch": "user-14-U2UUIS34.40-108-3-1-aca44f-release-keys",
-      "models": [
-        "motorola edge 50 fusion"
-      ],
-      "aidl": 1
-    },
-    "denver": {
-      "branch": "user-12-S2RES32.29-16-1-9-1e846-release-keys",
-      "models": [
-        "moto g stylus 5G"
-      ],
-      "aidl": null
-    },
     "dubai": {
       "branch": "user-14-U1RD34.80-40-f0ea3-release-keys",
       "models": [
@@ -58,45 +23,10 @@
       ],
       "aidl": null
     },
-    "fogos": {
-      "branch": "user-15-V1UG35H.75-14-a4cca-release-keys",
-      "models": [
-        "moto g34 5G"
-      ],
-      "aidl": 1
-    },
     "hiphi": {
       "branch": "user-13-T1SHS33.35-23-20-2-d71e3-release-keys",
       "models": [
         "motorola edge 30 pro"
-      ],
-      "aidl": null
-    },
-    "ibiza": {
-      "branch": "user-12-S1RFS32.27-25-1-bcca0-release-keys",
-      "models": [
-        "moto g(50)"
-      ],
-      "aidl": null
-    },
-    "miami": {
-      "branch": "user-14-U1SSMS34.31-64-4-7-f52a1-release-keys",
-      "models": [
-        "motorola edge 30 neo"
-      ],
-      "aidl": null
-    },
-    "milanf": {
-      "branch": "user-12-S2SDS32.21-85-3-5-497f85-release-keys",
-      "models": [
-        "moto g stylus 5G (2022)"
-      ],
-      "aidl": null
-    },
-    "rhodep": {
-      "branch": "user-13-T1SUS33.1-124-6-13-c2f11-release-keys",
-      "models": [
-        "moto g82 5G"
       ],
       "aidl": null
     },
@@ -130,189 +60,23 @@
     }
   },
   "face_services": {
-    "aito": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "arcfox": [
-      "android.hardware.biometrics.face-service.face-isv",
-      "android.hardware.biometrics.face@1.0-service.face"
-    ],
-    "avatrn": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "avr": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "bangkk": [
-      "android.hardware.biometrics.face@1.0-service.faceauth"
-    ],
     "berlin": [
       "android.hardware.biometrics.face@1.0-service.faceauth"
     ],
     "berlna": [
       "android.hardware.biometrics.face@1.0-service.faceauth"
     ],
-    "blanc": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "cancun": [
-      "vendor.sprd.hardware.biometrics.face-service"
-    ],
-    "corfur": [
-      "android.hardware.biometrics.face@1.0-service.faceauth"
-    ],
-    "ctwo": [
-      "android.hardware.biometrics.face-service.face-isv",
-      "android.hardware.biometrics.face@1.0-service.face"
-    ],
-    "cusco": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "cuscoi": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "cybert": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "cypfq": [
-      "android.hardware.biometrics.face@1.0-service.faceauth"
-    ],
-    "cyprus64": [
-      "vendor.sprd.hardware.face@1.0-service"
-    ],
-    "denver": [
-      "android.hardware.biometrics.face@1.0-service.faceauth"
-    ],
     "dubai": [
       "android.hardware.biometrics.face@1.0-service.faceauth"
-    ],
-    "fogos": [
-      "android.hardware.biometrics.face@1.0-service.face-isv",
-      "android.hardware.biometrics.face@1.0-service.faceauth"
-    ],
-    "ibiza": [
-      "android.hardware.biometrics.face@1.0-service.faceauth"
-    ],
-    "kansas": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "leap": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "lhotse": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "lion": [
-      "vendor.sprd.hardware.biometrics.face-service"
-    ],
-    "m170": [
-      "vendor.sprd.hardware.biometrics.face-service"
-    ],
-    "malmo": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "marvel": [
-      "android.hardware.biometrics.face-service.face-isv",
-      "android.hardware.biometrics.face@1.0-service.face"
-    ],
-    "masera": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "merc": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "miami": [
-      "android.hardware.biometrics.face@1.0-service.faceauth"
-    ],
-    "milanf": [
-      "android.hardware.biometrics.face@1.0-service.faceauth"
-    ],
-    "mumba": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "naples": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "nevada": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "paros": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "penang": [
-      "android.hardware.biometrics.face@1.0-service.faceauth"
-    ],
-    "penangf": [
-      "vendor.mediatek.hardware.face@1.0-service"
-    ],
-    "pnangn": [
-      "android.hardware.biometrics.face@1.0-service.faceauth"
-    ],
-    "pokerp": [
-      "vendor.tinno.hardware.faceunlock@1.0-service"
-    ],
-    "rhodec": [
-      "android.hardware.biometrics.face@1.0-service.faceauth"
-    ],
-    "rhodei": [
-      "android.hardware.biometrics.face@1.0-service.faceauth"
-    ],
-    "rhodep": [
-      "android.hardware.biometrics.face@1.0-service.faceauth"
-    ],
-    "roadstr": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "scout": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "stkhlm": [
-      "android.hardware.biometrics.face-service.face-isv",
-      "android.hardware.biometrics.face@1.0-service.face"
-    ],
-    "sydnyl": [
-      "android.hardware.biometrics.face-service.face-isv"
     ],
     "tundra": [
       "android.hardware.biometrics.face@1.0-service.faceauth"
     ],
     "vantage": [
       "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "vegas": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "vienna": [
-      "android.hardware.biometrics.face-service.face-isv"
-    ],
-    "wukong": [
-      "android.hardware.biometrics.face-service.face-isv"
     ]
   },
   "face_libraries": {
-    "addison": [],
-    "ahannah": [],
-    "aion": [],
-    "aito": [],
-    "albus": [],
-    "ali": [],
-    "aljeter": [],
-    "arcfox": [
-      "libFace3DTA.so",
-      "libFace3D_hlos.so",
-      "libface3d_dev.so"
-    ],
-    "astro": [],
-    "athene": [],
-    "austin": [],
-    "avatrn": [],
-    "avr": [
-      "libFaceUnlock.so"
-    ],
-    "bali": [],
-    "bangkk": [],
-    "bathena": [],
-    "beckham": [],
     "berlin": [
       "libFace3DTA.so",
       "libFace3D_hlos.so",
@@ -323,265 +87,21 @@
       "libFace3D_hlos.so",
       "libface3d_dev.so"
     ],
-    "blackjack_64": [],
-    "blanc": [
-      "libFaceUnlock.so"
-    ],
-    "borag": [],
-    "borago": [],
-    "borneo": [],
-    "bronco": [
-      "libFace3DTA.so",
-      "libFace3D_hlos.so",
-      "libface3d_dev.so"
-    ],
-    "burton": [],
-    "cancun": [
-      "libfaceid_ca.so",
-      "libsprdfaceid.so"
-    ],
-    "cancunf": [],
-    "capri": [],
-    "caprip": [],
-    "cebu": [],
-    "cedric": [],
-    "channel": [],
-    "chef": [],
-    "chef_sprout": [],
-    "clark": [],
-    "cofud": [],
-    "coful": [],
-    "condor_umtsds": [],
-    "corfu": [],
-    "corfur": [],
-    "ctwo": [
-      "libFace3DTA.so",
-      "libFace3D_hlos.so",
-      "libface3d_dev.so"
-    ],
-    "cusco": [],
-    "cuscoi": [],
-    "cybert": [
-      "libFaceUnlock.so"
-    ],
-    "cypfq": [],
-    "cyprus": [],
-    "cyprus64": [
-      "libfaceid_ca.so",
-      "libsprdfaceid.so"
-    ],
-    "deen": [],
-    "deen_sprout": [],
-    "def": [],
-    "denver": [],
-    "denver_tmp": [],
-    "devon": [],
-    "devonf": [],
-    "devonn": [],
-    "doha": [],
     "dubai": [
       "libFace3DTA.so",
       "libFace3D_hlos.so",
       "libface3d_dev.so"
     ],
-    "ellis": [],
-    "eqe": [],
-    "eqs": [
-      "libFace3DTA.so",
-      "libFace3D_hlos.so",
-      "libface3d_dev.so"
-    ],
-    "evert": [],
-    "evolve": [],
-    "falcon_umts": [],
-    "falcon_umtsds": [],
-    "fiji": [],
-    "fogos": [],
-    "foles": [],
-    "genevn": [],
-    "ginna": [],
-    "gmp": [],
-    "gnevan": [],
-    "griffin": [],
-    "guam": [],
-    "guamna": [],
-    "guamp": [],
-    "hannah": [],
-    "hanoip": [],
-    "harpia": [],
-    "hawaiip": [
-      "libarcsoft_faceid.so"
-    ],
-    "hawaiipl": [
-      "libarcsoft_faceid.so"
-    ],
-    "hawao": [],
     "hiphi": [
       "libFace3DTA.so",
       "libFace3D_hlos.so",
       "libface3d_dev.so"
     ],
-    "hiphic": [
-      "libFace3DTA.so",
-      "libFace3D_hlos.so",
-      "libface3d_dev.so"
-    ],
-    "ibiza": [],
-    "james": [],
-    "java": [
-      "libarcsoft_faceid.so"
-    ],
-    "jeter": [],
-    "kane": [],
-    "kane_sprout": [],
-    "kansas": [
-      "libFaceUnlock.so"
-    ],
-    "kiev": [],
-    "kievv": [],
-    "kinzie": [],
-    "kyoto": [],
-    "lagos": [],
-    "lake": [],
-    "lamu": [],
-    "lamuc": [],
-    "leap": [
-      "libFaceUnlock.so"
-    ],
-    "lhotse": [
-      "libFaceUnlock.so"
-    ],
-    "liber": [],
-    "lima": [],
-    "lion": [
-      "libfaceid_ca.so",
-      "libsprdfaceid.so"
-    ],
-    "lisbon": [],
-    "lux_uds": [],
-    "lynkco": [
-      "libFace3DTA.so",
-      "libFace3D_hlos.so",
-      "libface3d_dev.so"
-    ],
-    "m170": [
-      "libfaceid_ca.so",
-      "libsprdfaceid.so"
-    ],
-    "malmo": [],
-    "malta_64": [],
-    "marvel": [
-      "libFaceUnlock.so"
-    ],
-    "masera": [
-      "libFaceUnlock.so"
-    ],
-    "merc": [
-      "libFaceUnlock.so"
-    ],
-    "merlin": [],
-    "messi": [],
-    "miami": [],
-    "milan": [],
-    "milanf": [],
-    "minsk": [],
-    "montana": [],
-    "mototabg70": [],
-    "msi": [],
-    "mumba": [
-      "libFaceUnlock.so"
-    ],
-    "nairo": [],
-    "namath": [],
-    "naples": [
-      "libFaceUnlock.so"
-    ],
-    "nash": [],
-    "nevada": [
-      "libFaceUnlock.so"
-    ],
-    "nio": [],
-    "nora": [],
-    "nora_8917": [],
-    "ocean": [],
-    "ocean_32": [],
-    "odessa": [],
-    "olson": [],
-    "oneli": [
-      "libFace3DTA.so",
-      "libFace3D_hlos.so",
-      "libface3d_dev.so"
-    ],
-    "osprey_ud2": [],
-    "owens": [],
-    "p11_lte": [],
-    "panell_d": [],
-    "panell_dl": [],
-    "parker": [],
-    "paros": [
-      "libFaceUnlock.so"
-    ],
-    "payton": [],
-    "payton_sprout": [],
-    "penang": [],
-    "penangf": [
-      "libarcsoft_faceid.so"
-    ],
-    "perry": [],
-    "pettyl": [],
-    "pnangn": [],
-    "pokerp": [
-      "libMegviiUnlock.so",
-      "libmegface-new.so",
-      "libmegface.so"
-    ],
-    "potter": [],
-    "pstar": [],
-    "racer": [],
-    "rav": [],
-    "rhannah": [],
-    "rhode": [],
-    "rhodec": [],
-    "rhodei": [],
-    "rhodep": [],
-    "river": [],
-    "rjames": [],
-    "rjames_go": [],
-    "roadstr": [
-      "libFaceUnlock.so"
-    ],
-    "robusta": [],
     "rtwo": [
       "libFace3DTA.so",
       "libFace3D_hlos.so",
       "libface3d_dev.so"
     ],
-    "saipan": [],
-    "sanders": [],
-    "scout": [
-      "libFaceUnlock.so"
-    ],
-    "smith": [],
-    "sofia": [],
-    "sofiap": [],
-    "sofiap_sprout": [],
-    "sofiar": [],
-    "stkhlm": [
-      "libFaceUnlock.so"
-    ],
-    "surfna": [],
-    "surnia_uds": [],
-    "sydnyl": [
-      "libFaceUnlock.so"
-    ],
-    "taido_row": [],
-    "taipei": [],
-    "tb8185p3_64": [],
-    "tb8789p1_64": [],
-    "tesla": [],
-    "tonga": [],
-    "troika": [],
-    "troika_sprout": [],
     "tundra": [
       "libFace3DTA.so",
       "libFace3D_hlos.so",
@@ -590,22 +110,7 @@
     "vantage": [
       "libFaceUnlock.so"
     ],
-    "vegas": [
-      "libFaceUnlock.so"
-    ],
-    "vicky": [],
-    "victara": [],
-    "vienna": [],
-    "watson": [],
-    "wukong": [
-      "libFaceUnlock.so"
-    ],
     "xpeng": [
-      "libFace3DTA.so",
-      "libFace3D_hlos.so",
-      "libface3d_dev.so"
-    ],
-    "zeekr": [
       "libFace3DTA.so",
       "libFace3D_hlos.so",
       "libface3d_dev.so"

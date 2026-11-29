@@ -49,11 +49,21 @@ class AuditTest(unittest.TestCase):
         face_services: dict[str, list[str]] | None = None,
         extra: str = "",
         face_libraries: dict[str, list[str]] | None = None,
+        trees: list[str] | None = None,
     ) -> list[str]:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             readme = root / "README.md"
             evidence = root / "evidence.json"
+            device_dir = root / "device/motorola"
+            # By default the fixture has a tree for the row's own codename, so
+            # the tree check only fails in the tests that ask for it.
+            cells = [cell.strip() for cell in row.strip().strip("|").split("|")]
+            if trees is None:
+                trees = [cells[1].strip("`")] if len(cells) > 1 else []
+            for name in trees:
+                if name:
+                    (device_dir / name).mkdir(parents=True)
             readme.write_text(HEADER + row + "\n" + extra)
             evidence.write_text(
                 json.dumps(
@@ -68,7 +78,7 @@ class AuditTest(unittest.TestCase):
                     }
                 )
             )
-            return face_readme_audit.audit(readme, evidence)
+            return face_readme_audit.audit(readme, evidence, device_dir)
 
     def test_face_isv_without_aidl_label_fails(self):
         failures = self.audit(
@@ -223,6 +233,49 @@ class AuditTest(unittest.TestCase):
             {"vantage": [ISV], "pokerp": [name]},
         )
         self.assertEqual(failures, [])
+
+    def test_tree_without_a_row_fails(self):
+        # device/motorola is what this repository builds, so every tree there
+        # needs a row even when its dump ships no face engine.
+        failures = self.audit(
+            "| moto g200 5G | xpeng | none | none |",
+            {"xpeng": []},
+            trees=["xpeng", "newdev"],
+        )
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("newdev", failures[0])
+        self.assertIn("no README row", failures[0])
+
+    def test_common_and_hidden_trees_need_no_row(self):
+        failures = self.audit(
+            "| moto g200 5G | xpeng | none | none |",
+            {"xpeng": []},
+            trees=["xpeng", "sm7325-common", ".git"],
+        )
+        self.assertEqual(failures, [])
+
+    def test_missing_device_dir_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            readme = root / "README.md"
+            readme.write_text(
+                HEADER + "| moto g200 5G | xpeng | none | none |\n"
+            )
+            evidence = root / "evidence.json"
+            evidence.write_text(
+                json.dumps(
+                    {
+                        "devices": DEVICES,
+                        "face_services": {"xpeng": []},
+                        "face_libraries": {"xpeng": []},
+                    }
+                )
+            )
+            failures = face_readme_audit.audit(
+                readme, evidence, root / "no-such-device-dir"
+            )
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("not found", failures[0])
 
     def test_untabulated_dump_is_ignored(self):
         # Only devices this repository builds are documented; other dumps are

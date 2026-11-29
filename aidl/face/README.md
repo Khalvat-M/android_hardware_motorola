@@ -73,7 +73,7 @@ Devices without a tree there are out of scope, even where their dumps ship a
 face engine: whoever ports one cherry-picks the `device/motorola` commits into
 their own device and common trees and runs `extract-files` against their own
 dumps. The tables and the audit below cover only the devices those trees
-build.
+build, and `tools/face_readme_audit.py` fails when a tree there has no row.
 
 ### HIDL 1.0 face engine family
 
