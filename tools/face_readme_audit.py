@@ -16,20 +16,24 @@ Refresh the evidence from the public dumps with:
 
     python3 tools/face_readme_audit.py --refresh
 
-The refresh reads the face services and engine libraries of every Motorola dump
-(about 200, so it takes several minutes) and writes them to the evidence.  The
-README documents only the devices this repository builds, so a dump with no row
-is survey data, not a failure.  The engine list covers every stack the dumps
-ship: Qualcomm's Face3D and Tetras, Spreadtrum's face ID, Megvii's unlock engine
-and ArcSoft's libarcsoft_faceid.so.  The Vendor face service and Engine
-libraries cells of every row are checked in both directions: a name in a cell
-must be shipped by the dump, and every binary or library the dump ships must be
-named in the cell.  A row that declares a
-face-isv service must also carry its `(AIDL N)` label, so an AIDL engine cannot
-be listed without its version.
+The refresh reads the model, the AIDL version, the face services and the engine
+libraries of the dumps for the codenames the README tables, so eight rows cost
+eight dumps instead of a survey of the whole host, and writes them to the
+evidence.  The engine list covers every stack the dumps ship: Qualcomm's Face3D
+and Tetras, Spreadtrum's face ID, Megvii's unlock engine and ArcSoft's
+libarcsoft_faceid.so.  The Vendor face service and Engine libraries cells of
+every row are checked in both directions: a name in a cell must be shipped by
+the dump, and every binary or library the dump ships must be named in the cell.
+A row that declares a face-isv service must also carry its `(AIDL N)` label, so
+an AIDL engine cannot be listed without its version.
 
-The script only reads the README and the evidence file.  It never edits either
-one; a refresh writes the evidence file and then audits the README against it.
+The audit also reads device/motorola and fails when one of its trees has no
+README row, so a new device cannot land there without being documented.  A dump
+with neither a row nor a tree is out of scope, not a failure.
+
+The script reads only the README, the evidence file and the names of the
+device/motorola trees.  It never edits any of them; a refresh writes the
+evidence file and then audits the README against it.
 """
 
 from __future__ import annotations
@@ -51,6 +55,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_README = ROOT / "aidl/face/README.md"
 DEFAULT_EVIDENCE = ROOT / "tools/face-dump-evidence.json"
 DEFAULT_DUMP_ROOT = "https://dumps.tadiphone.dev/dumps/motorola"
+DEFAULT_DEVICES = ROOT.parents[1] / "device/motorola"
 USER_AGENT = "lineage-face-readme-audit/1.0"
 
 BRANCH_RE = re.compile(r"h=([A-Za-z0-9._%+-]+-release-keys)")
@@ -191,9 +196,10 @@ def engine_libraries(
     return sorted(libraries)
 
 
-def collect_device(
+def collect_dump(
     root: str, codename: str, timeout: float
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], list[str], list[str]]:
+    """Read one dump: the device facts, its face services and its engines."""
     branch = discover_branch(root, codename, timeout)
 
     found: list[tuple[str, str]] = []
@@ -255,84 +261,50 @@ def collect_device(
             )
         aidl = next(iter(versions))
 
-    return {
-        "branch": branch,
-        "models": models,
-        "aidl": aidl,
-    }
-
-
-def dump_codenames(root: str, timeout: float) -> list[str]:
-    """Every dump codename the host lists, which cgit pages 100 at a time."""
-    path = urllib.parse.urlsplit(root).path.rstrip("/")
-    link = re.compile(rf"<a href='{re.escape(path)}/([^/']+)/'>")
-    codenames: set[str] = set()
-
-    offset = 0
-    while True:
-        page = fetch(f"{root.rstrip('/')}/?ofs={offset}", timeout=timeout)
-        if page is None:
-            raise AuditError(f"{root}: dump list not found")
-        found = set(link.findall(page))
-        if not found - codenames:
-            return sorted(codenames)
-        codenames |= found
-        offset += len(found)
-
-
-def collect_inventory(
-    root: str, timeout: float
-) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
-    """Map every dump to its face service binaries and engine libraries."""
-    services_by_dump: dict[str, list[str]] = {}
-    libraries_by_dump: dict[str, list[str]] = {}
-
-    # The dump host rate-limits parallel clients (HTTP 429), so fetch serially.
-    for codename in dump_codenames(root, timeout):
-        try:
-            branch = discover_branch(root, codename, timeout)
-        except AuditError:
-            # A userdebug-only dump has no release-keys branch; read whatever
-            # the dump's default branch happens to be.
-            branch = None
-        services = face_services(root, codename, branch, timeout)
-        if services:
-            services_by_dump[codename] = services
-        libraries_by_dump[codename] = engine_libraries(
-            root, codename, branch, timeout
-        )
-
-    return (
-        dict(sorted(services_by_dump.items())),
-        dict(sorted(libraries_by_dump.items())),
-    )
+    libraries = engine_libraries(root, codename, branch, timeout)
+    return {"branch": branch, "models": models, "aidl": aidl}, services, libraries
 
 
 def refresh_evidence(
     readme: Path, evidence_path: Path, root: str, timeout: float
 ) -> None:
-    codenames = sorted({row["Codename"] for row in readme_rows(readme.read_text())})
+    """Fetch the dumps of the tabulated codenames only and rewrite evidence."""
+    codenames = sorted(
+        {
+            row["Codename"].strip("`")
+            for row in readme_rows(readme.read_text())
+        }
+    )
     devices: dict[str, Any] = {}
+    services_by_dump: dict[str, list[str]] = {}
+    libraries_by_dump: dict[str, list[str]] = {}
     errors: list[str] = []
 
+    # The dump host rate-limits parallel clients (HTTP 429), so fetch serially.
     for codename in codenames:
         try:
-            devices[codename] = collect_device(root, codename, timeout)
+            device, services, libraries = collect_dump(
+                root, codename, timeout
+            )
         except AuditError as error:
             errors.append(str(error))
+            continue
+        devices[codename] = device
+        if services:
+            services_by_dump[codename] = services
+        libraries_by_dump[codename] = libraries
 
     if errors:
         raise AuditError("refresh failed:\n  " + "\n  ".join(sorted(errors)))
 
-    services_by_dump, libraries_by_dump = collect_inventory(root, timeout)
     evidence = {
         "generated_at": datetime.datetime.now(
             datetime.timezone.utc
         ).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "source": root,
         "devices": dict(sorted(devices.items())),
-        "face_services": services_by_dump,
-        "face_libraries": libraries_by_dump,
+        "face_services": dict(sorted(services_by_dump.items())),
+        "face_libraries": dict(sorted(libraries_by_dump.items())),
     }
     evidence_path.write_text(json.dumps(evidence, indent=2) + "\n")
 
@@ -453,7 +425,23 @@ def library_failures(
     return failures
 
 
-def audit(readme: Path, evidence_path: Path) -> list[str]:
+def device_codenames(device_dir: Path) -> list[str]:
+    """The devices device/motorola has a tree for.
+
+    Common trees are shared by several devices and need no row of their own.
+    """
+    return sorted(
+        entry.name
+        for entry in device_dir.iterdir()
+        if entry.is_dir()
+        and not entry.name.startswith(".")
+        and not entry.name.endswith("-common")
+    )
+
+
+def audit(
+    readme: Path, evidence_path: Path, device_dir: Path = DEFAULT_DEVICES
+) -> list[str]:
     if not evidence_path.exists():
         return [
             f"{evidence_path}: missing; run "
@@ -467,6 +455,18 @@ def audit(readme: Path, evidence_path: Path) -> list[str]:
     text = readme.read_text()
     rows = readme_rows(text)
     failures: list[str] = []
+
+    # Every device tree needs a row: a dump no row mentions is survey data, but
+    # a tree this repository builds is not.
+    if not device_dir.is_dir():
+        failures.append(f"{device_dir}: device tree directory not found")
+    else:
+        listed = {row["Codename"].strip("`") for row in rows}
+        for codename in device_codenames(device_dir):
+            if codename not in listed:
+                failures.append(
+                    f"{device_dir}: {codename}: the tree has no README row"
+                )
 
     for row in rows:
         line = row["_line"]
@@ -555,6 +555,12 @@ def parse_args() -> argparse.Namespace:
         help="tadiphone Motorola dump root",
     )
     parser.add_argument(
+        "--devices",
+        type=Path,
+        default=DEFAULT_DEVICES,
+        help="device tree directory every codename of which needs a README row",
+    )
+    parser.add_argument(
         "--timeout", type=float, default=30.0, help="per-request timeout in seconds"
     )
     return parser.parse_args()
@@ -568,7 +574,7 @@ def main() -> int:
     try:
         if args.refresh:
             refresh_evidence(readme, evidence, args.dump_root, args.timeout)
-        failures = audit(readme, evidence)
+        failures = audit(readme, evidence, args.devices.resolve())
     except (AuditError, json.JSONDecodeError) as error:
         print(f"face README audit: {error}", file=sys.stderr)
         return 1
