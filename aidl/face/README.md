@@ -263,15 +263,16 @@ Add the package to the product that has the HIDL face service:
 
 ```make
 PRODUCT_PACKAGES += \
-    android.hardware.biometrics.face-arcprobe.motorola \
     android.hardware.biometrics.face-service.motorola
 ```
 
-The probe ships in a second package,
-`android.hardware.biometrics.face-arcprobe.motorola`: it installs only the
-`vendor.face-arcprobe-motorola` service and no VINTF fragment, so a device with
-the ArcSoft SDK but no engine to front (`rtwo`) carries it without advertising
-an instance. Devices with the engine ship both.
+The probe is a separate package,
+`android.hardware.biometrics.face-arcprobe.motorola`, and only `rtwo` takes it:
+it installs the disabled `vendor.face-arcprobe-motorola` service and no VINTF
+fragment, so the device carries it without advertising an instance. It is a
+diagnostic for the ARC_FI SDK, and `rtwo` is the only tree whose blobs ship
+`libarcsoft_faceid.so`; a device the HAL above serves has an engine to test, not
+that SDK, so it has no use for the probe.
 
 The VINTF fragment is installed by the package; the device no longer needs a
 HIDL face entry in its manifest. The vendor service is still started by its own
@@ -290,7 +291,7 @@ The framework already runs face in AIDL mode on these devices because
 ### ArcSoft FaceID prove-out
 
 `arcfi::probe()` loads `libarcsoft_faceid.so` at runtime (never at link time, so
-the devices without the blob keep starting) and logs `ARC_FI_GetVersion`,
+a device without the blob starts and says so) and logs `ARC_FI_GetVersion`,
 `ARC_FI_Init`, `ARC_FI_SetProcessDataType`, `ARC_FI_SetDeviceUniqueTag` and one
 `ARC_FI_DetectFace` call under the `face-motorola-arcfi` log tag, on a synthetic
 NV21 frame. Nothing is registered and no template is stored.
