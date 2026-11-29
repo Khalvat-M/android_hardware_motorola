@@ -326,12 +326,28 @@ and registers - it is capture that fails.
 
 It does not run at boot. The probe is the `vendor.face-arcprobe-motorola`
 oneshot service, disabled until asked for, so it can be repeated as often as
-needed:
+needed. On `rtwo`, whose product already has the package, the sequence is
+(a userdebug build, for `adb root`):
 
 ```
-adb root && adb shell setprop ctl.start vendor.face-arcprobe-motorola
-adb logcat -s face-motorola-arcfi
+adb root && adb wait-for-device
+adb shell getprop init.svc.vendor.face-arcprobe-motorola   # stopped
+adb shell ls -Z /vendor/bin/hw/*arcprobe*                  # label below
+adb shell ls -l /vendor/lib64/libarcsoft_faceid.so /vendor/lib64/libmpbase.so
+adb logcat -c
+adb logcat -s face-motorola-arcfi &
+adb shell setprop ctl.start vendor.face-arcprobe-motorola
 ```
+
+The binary has to be labelled `u:object_r:hal_face_motorola_exec:s0`; without
+it init cannot start the service, so check that before blaming the SDK. A good
+run logs `ARC_FI_Init -> 0 (0x0000)` with a handle, the two set calls and one
+`DetectFace` line, then `ARC_FI_Reset -> 0`. `face_count=0` with a `0x70xx`
+status is the expected `DetectFace` answer on the synthetic frame. The process
+exits 0 whether or not the SDK loaded, so read the log and `init.svc`, not the
+exit status; `stopped` again afterwards means it finished, and the `ctl.start`
+repeats it. No `face-motorola-arcfi` lines at all means the service never ran:
+check the label, then `logcat -b all | grep avc`.
 
 The verdict answers whether the SDK runs at all on this device: `0` or a
 `0x70xx` MERR code both mean the handle, the `ArcImage` layout and the call were
