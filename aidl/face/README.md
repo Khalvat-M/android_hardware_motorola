@@ -95,10 +95,14 @@ a separate 47 KB HIDL shim that captures through the camera2 NDK and has no
 Face3D dependency of its own; this HAL replaces only that shim.
 
 `rtwo`'s blobs contain the Face3D libraries (shipped by `sm8550-common`) but no
-face HAL service and no `/vendor/etc/face3d` models, and its
-`MotoFaceUnlockArcSoft.apk` has no native libraries, so the RETUS/RETCN builds
-in `/media/themard/SSHD/blobs` do not expose a face engine to anything. This HAL
-therefore finds no HIDL service there and does not register a sensor.
+face HAL service and no `/vendor/etc/face3d` models. The one face component they
+do carry is the ArcSoft FaceID SDK: `device/motorola/rtwo/proprietary-files.txt`
+extracts `libarcsoft_faceid.so` out of `MotoFaceUnlockArcSoft.apk`'s `lib/arm64`
+into `/vendor/lib64`, where the dump already places `libmpbase.so`, its only
+non-system dependency. That is the enrollment app's own pipeline, not a HIDL or
+AIDL engine, so nothing in the framework drives it, and this HAL therefore finds
+no HIDL service there and does not register a sensor. The SDK being present is
+what lets the ArcSoft probe below run on `rtwo`.
 
 ### AIDL engine (do not install this HAL)
 
@@ -283,6 +287,15 @@ the devices without the blob keep starting) and logs `ARC_FI_GetVersion`,
 `ARC_FI_Init`, `ARC_FI_SetProcessDataType`, `ARC_FI_SetDeviceUniqueTag` and one
 `ARC_FI_DetectFace` call under the `face-motorola-arcfi` log tag, on a synthetic
 NV21 frame. Nothing is registered and no template is stored.
+
+`rtwo` is the device the probe was written for: its vendor image already carries
+`/vendor/lib64/libarcsoft_faceid.so` (46 MB, extracted from
+`MotoFaceUnlockArcSoft.apk`) and `/vendor/lib64/libmpbase.so`, so it has an SDK
+to load. The package is not in rtwo's product today, so a probe run takes a
+build that adds it to `device/motorola/rtwo`; that build also installs the
+VINTF fragment advertising an instance rtwo has no engine for. Use it as a test
+build, not as rtwo's release configuration. Where the SDK is missing the probe
+logs `ArcSoft: SDK not installed on this device` and exits.
 
 The probe takes no live frame. `camera2ndk_vendor` looks up
 `android.frameworks.cameraservice.service.ICameraService/default`, which belongs
