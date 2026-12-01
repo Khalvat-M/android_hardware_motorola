@@ -15,7 +15,6 @@ cc_library_shared {
         "libbase",
         "libcutils",
         "libhidlbase",
-        "liblog",
         "libutils",
     ],
     cflags: ["-Wall", "-Werror"],
@@ -33,11 +32,11 @@ cc_library_shared {
         "android.hardware.sensors@2.0",
         "android.hardware.sensors@2.0-ScopedWakelock",
         "android.hardware.sensors@2.1",
+        "libbase",
         "libcutils",
         "libfmq",
         "libhardware",
         "libhidlbase",
-        "liblog",
         "libpower",
         "libutils",
     ],
@@ -53,6 +52,9 @@ cc_library_shared {
     }) + select(soong_config_variable("moto_sensors", "double_tap"), {
         false: [],
         default: ["-DENABLE_DOUBLE_TAP"],
+    }) + select(soong_config_variable("moto_sensors", "single_tap"), {
+        true: ["-DENABLE_SINGLE_TAP"],
+        default: [],
     }),
     vendor: true,
 }
