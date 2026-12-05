@@ -17,16 +17,13 @@
 using aidl::android::hardware::biometrics::face::Face;
 
 int main() {
-    // Camera frames are processed on session worker threads; binder itself only
-    // needs a small pool.
-    ABinderProcess_setThreadPoolMaxThreadCount(2);
-    ABinderProcess_startThreadPool();
+    ABinderProcess_setThreadPoolMaxThreadCount(0);
 
     std::shared_ptr<Face> face = ndk::SharedRefBase::make<Face>();
     if (!face->init()) {
-        // Without the SDK, leave the instance unregistered so the framework
-        // does not advertise face unlock on this device.
-        LOG(ERROR) << "No ArcSoft engine, not registering";
+        // No vendor face engine: leave the AIDL instance unregistered so the
+        // framework does not advertise face unlock on this device.
+        LOG(ERROR) << "No vendor face HAL found, not registering";
         return 0;
     }
 

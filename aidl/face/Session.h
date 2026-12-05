@@ -8,15 +8,13 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <vector>
 
 #include <aidl/android/hardware/biometrics/face/BnSession.h>
 #include <aidl/android/hardware/biometrics/face/ISessionCallback.h>
 
-#include "Shared.h"
-#include "core/TemplateStore.h"
+#include "HidlFace.h"
 
 namespace aidl::android::hardware::biometrics::face {
 
@@ -25,11 +23,19 @@ namespace keymaster = aidl::android::hardware::keymaster;
 
 using aidl::android::hardware::common::NativeHandle;
 
-class Operation;
+// State shared between the session and the vendor HAL callbacks. The callbacks
+// outlive individual operations, so they must not keep a Session alive.
+struct SessionState {
+    int32_t userId;
+    std::shared_ptr<ISessionCallback> cb;
+    std::atomic<int32_t> enrollmentId{0};
+    std::atomic<bool> enrolling{false};
+    std::atomic<bool> authenticating{false};
+};
 
 class Session : public BnSession {
   public:
-    Session(std::shared_ptr<Shared> shared, int32_t userId, std::shared_ptr<ISessionCallback> cb);
+    Session(std::shared_ptr<HidlFace> hal, int32_t userId, std::shared_ptr<ISessionCallback> cb);
     ~Session() override;
 
     ndk::ScopedAStatus generateChallenge() override;
@@ -70,27 +76,13 @@ class Session : public BnSession {
             std::shared_ptr<common::ICancellationSignal>* return_val) override;
 
   private:
-    friend class Operation;
+    std::shared_ptr<common::ICancellationSignal> cancellation();
+    int32_t faceId() const { return mState->enrollmentId.load(); }
+    bool prepare();
 
-    std::shared_ptr<common::ICancellationSignal> startOperation(
-            std::shared_ptr<Operation> op);
-    void cancelCurrent();
-    void persistLockout();
-    // Pushes the lockout state to the framework. Returns true when locked out.
-    bool reportLockout(int64_t now);
-    void runEnroll(Operation& op, int32_t enrollmentId);
-    void runAuthenticate(Operation& op);
-
-    std::shared_ptr<Shared> mShared;
-    int32_t mUserId;
-    std::shared_ptr<ISessionCallback> mCb;
-    motoface::TemplateStore mStore;
-
-    std::mutex mMutex;  // guards mOp, mEnrollmentId, mLockout
-    std::shared_ptr<Operation> mOp;
-    std::optional<int32_t> mEnrollmentId;
-    motoface::LockoutTracker mLockout;
-    bool mReenrollRequired = false;
+    std::shared_ptr<HidlFace> mHal;
+    std::shared_ptr<SessionState> mState;
+    uint64_t mGeneration = 0;
     std::atomic<bool> mClosed{false};
 };
 

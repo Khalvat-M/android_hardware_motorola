@@ -3,79 +3,51 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#define LOG_TAG "android.hardware.biometrics.face-service.motorola"
-
 #include "Face.h"
 
-#include <android-base/logging.h>
-
-#include <time.h>
+#include <chrono>
+#include <thread>
 
 #include "Session.h"
-#include "core/ArcSdk.h"
-#include "core/TemplateStore.h"
 
 namespace aidl::android::hardware::biometrics::face {
 
-namespace common = aidl::android::hardware::biometrics::common;
-
 namespace {
+
+// The vendor face HAL is a "class hal" service as well, so it can start a
+// little after us.
+constexpr int kConnectAttempts = 20;
+constexpr auto kConnectInterval = std::chrono::milliseconds(250);
 
 constexpr int32_t kSensorId = 1;
 constexpr int32_t kMaxEnrollmentsPerUser = 1;
 
-// The SDK binds templates to this tag, so it must be device-wide and stable.
-// It lives with user 0's DE data, which always exists.
-constexpr char kDeviceTagDir[] = "/data/vendor_de/0/facedata";
-
 }  // namespace
 
-int64_t nowMs() {
-    timespec ts{};
-    clock_gettime(CLOCK_BOOTTIME, &ts);
-    return static_cast<int64_t>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
-}
-
-Face::Face() : mShared(std::make_shared<Shared>()) {}
+Face::Face() : mHal(std::make_shared<HidlFace>()) {}
 
 bool Face::init() {
-    std::string error;
-    auto sdk = motoface::arc::loadSdk(&error);
-    if (sdk == nullptr) {
-        LOG(ERROR) << "ArcSoft SDK unavailable: " << error;
-        return false;
+    for (int attempt = 0; attempt < kConnectAttempts; attempt++) {
+        if (mHal->connect()) return true;
+        std::this_thread::sleep_for(kConnectInterval);
     }
 
-    motoface::TemplateStore deviceStore(kDeviceTagDir);
-    bool created = false;
-    std::string tag = deviceStore.loadOrCreateDeviceTag(&created);
-    if (tag.empty()) {
-        LOG(ERROR) << "Cannot create the device tag in " << kDeviceTagDir;
-        return false;
-    }
-    if (created) {
-        // Templates enrolled under another tag can no longer be matched. Sessions
-        // report REENROLL_REQUIRED when they find a store the engine rejects.
-        LOG(WARNING) << "New device tag created";
-    }
-
-    mShared->engine = std::make_unique<motoface::ArcEngine>(std::move(sdk));
-    if (!mShared->engine->open(tag, {})) {
-        LOG(ERROR) << "ArcSoft engine failed to open";
-        mShared->engine.reset();
-        return false;
-    }
-    LOG(INFO) << "ArcSoft engine ready: " << mShared->engine->sdkVersion();
-    return true;
+    // No HIDL engine, so this is a device without a face service (rtwo, hiphi,
+    // xpeng). The ArcSoft FaceID probe is a package of its own, with a disabled
+    // oneshot service, so it can be repeated from adb without a reboot:
+    //   adb root && adb shell setprop ctl.start vendor.face-arcprobe-motorola
+    return false;
 }
 
 ndk::ScopedAStatus Face::getSensorProps(std::vector<SensorProps>* return_val) {
+    // service.cpp only registers this instance once a vendor face engine was
+    // found, so there is a sensor exactly on the devices that have one.
     SensorProps props;
     props.commonProps.sensorId = kSensorId;
-    // 2D RGB matching cannot be STRONG: no liveness, no TEE-backed attestation.
     props.commonProps.sensorStrength = common::SensorStrength::CONVENIENCE;
     props.commonProps.maxEnrollmentsPerUser = kMaxEnrollmentsPerUser;
     props.sensorType = FaceSensorType::RGB;
+    // The vendor HIDL HAL does not render the preview; the framework does.
     props.halControlsPreview = false;
     props.supportsDetectInteraction = false;
 
@@ -86,7 +58,7 @@ ndk::ScopedAStatus Face::getSensorProps(std::vector<SensorProps>* return_val) {
 ndk::ScopedAStatus Face::createSession(int32_t /*sensorId*/, int32_t userId,
                                        const std::shared_ptr<ISessionCallback>& cb,
                                        std::shared_ptr<ISession>* return_val) {
-    *return_val = ndk::SharedRefBase::make<Session>(mShared, userId, cb);
+    *return_val = ndk::SharedRefBase::make<Session>(mHal, userId, cb);
     return ndk::ScopedAStatus::ok();
 }
 
