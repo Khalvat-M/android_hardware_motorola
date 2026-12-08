@@ -20,21 +20,15 @@ init_daemon_domain(hal_face_motorola)
 #     sibling vendor-face-engine/file_contexts, which SEPolicy.mk adds only on
 #     platforms whose QTI policy defines that type. The templates under
 #     /data/vendor_de/<user>/facedata are labelled face_vendor_data_file and
-#     granted to the hal_face attribute, and this HAL only passes the path to
-#     the vendor engine, so it needs no data rules of its own.
+#     granted to the hal_face attribute (rw_dir_perms, which has no setattr, and
+#     create_file_perms). The HIDL variant only passes the path to the vendor
+#     engine; the ArcSoft variant reads and writes the templates itself. The
+#     stock hal_face policy covers both, so no data rule is needed here.
 hal_server_domain(hal_face_motorola, hal_face)
 hal_client_domain(hal_face_motorola, hal_face)
+typeattribute hal_face_motorola halclientdomain;
 
-# The ArcSoft prove-out does not touch the camera. camera2ndk_vendor resolves
-# android.frameworks.cameraservice.service.ICameraService/default, which belongs
-# to cameraserver, not to the camera provider: a vendor binary resolves
-# AServiceManager_* through /dev/vndbinder and so never sees that instance, and
-# cameraserver's policy has no binder_call() into any vendor domain, so its
-# ICameraDeviceCallback transactions could not come back into this domain
-# either. hal_client_domain(hal_face_motorola, hal_camera)
-# would cover a client of android.hardware.camera.provider.ICameraProvider (the
-# provider instance is labelled hal_camera_service, and hal_camera.te already
-# grants the provider-to-client direction), but that needs a provider level
-# buffer and capture result client, so the probe runs on a synthetic frame. A
-# face HAL must never hold camera_device itself - the neverallow in hal_camera.te
-# reserves that for hal_camera_server.
+# The ArcSoft implementation (MOTOROLA_FACE.HAS_ARCSOFT_FACE_UNLOCK) is also a client of
+# the camera provider and of the graphics allocator, and needs the GPU node for gralloc.
+# Those rules live in ../vendor-face-arcsoft/, which SEPolicy.mk adds only for devices that
+# enable that implementation, so devices using the HIDL engine do not get them.

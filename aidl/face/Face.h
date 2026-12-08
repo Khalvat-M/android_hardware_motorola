@@ -9,7 +9,7 @@
 
 #include <aidl/android/hardware/biometrics/face/BnFace.h>
 
-#include "HidlFace.h"
+#include "Shared.h"
 
 namespace aidl::android::hardware::biometrics::face {
 
@@ -17,7 +17,8 @@ class Face : public BnFace {
   public:
     Face();
 
-    // Waits for the vendor face HAL and fails if the device has none.
+    // Loads the ArcSoft SDK and brings the engine up. False means this device
+    // has no usable engine, in which case service.cpp must not register us.
     bool init();
 
     ndk::ScopedAStatus getSensorProps(std::vector<SensorProps>* return_val) override;
@@ -26,7 +27,7 @@ class Face : public BnFace {
                                      std::shared_ptr<ISession>* return_val) override;
 
   private:
-    std::shared_ptr<HidlFace> mHal;
+    std::shared_ptr<Shared> mShared;
 };
 
 }  // namespace aidl::android::hardware::biometrics::face

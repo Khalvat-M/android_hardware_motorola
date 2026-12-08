@@ -27,6 +27,23 @@ BOARD_VENDOR_SEPOLICY_DIRS += \
     hardware/motorola/sepolicy/qti/vendor-face-engine-holi
 endif
 
+# The ArcSoft face implementation (hardware/motorola/aidl/face, the same switch as
+# MOTOROLA_FACE.HAS_ARCSOFT_FACE_UNLOCK in Soong) is a camera provider and graphics allocator
+# client and needs the GPU node for gralloc. Its rules are kept out of vendor/, which every
+# device using this directory shares, and out of the face-engine branch above: that one is
+# about QTI's HIDL engine label, not about which implementation the device runs. The directory
+# must come after vendor/, which declares hal_face_motorola.
+#
+# The device must define the variable in its BoardConfig, BEFORE this file is included, and
+# derive the Soong switch from it so there is a single source of truth:
+#   MOTOROLA_FACE_HAS_ARCSOFT_FACE_UNLOCK := true
+#   $(call soong_config_set_bool,MOTOROLA_FACE,HAS_ARCSOFT_FACE_UNLOCK,$(MOTOROLA_FACE_HAS_ARCSOFT_FACE_UNLOCK))
+# (soong_config_set_bool does not define MOTOROLA_FACE_HAS_ARCSOFT_FACE_UNLOCK itself.)
+ifeq ($(MOTOROLA_FACE_HAS_ARCSOFT_FACE_UNLOCK),true)
+BOARD_VENDOR_SEPOLICY_DIRS += \
+    hardware/motorola/sepolicy/qti/vendor-face-arcsoft
+endif
+
 SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += \
     hardware/motorola/sepolicy/qti/private
 

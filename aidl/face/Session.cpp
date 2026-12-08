@@ -12,328 +12,546 @@
 #include <aidl/android/hardware/biometrics/common/BnCancellationSignal.h>
 
 #include <algorithm>
-#include <functional>
+#include <chrono>
+#include <condition_variable>
+#include <thread>
 
-#include "Mapping.h"
+#include "FrameSource.h"
+#include "PreviewRenderer.h"
 
 namespace aidl::android::hardware::biometrics::face {
 
 namespace {
 
-// Same values the framework used for these HIDL HALs before the AIDL
-// conversion (HidlToAidlSessionAdapter).
-constexpr uint32_t kChallengeTimeoutSec = 600;
-constexpr uint32_t kEnrollTimeoutSec = 75;
-constexpr auto kLockoutTimedDurationMs = 30000L;
+constexpr int64_t kEnrollTimeoutMs = 75000;
+// The vendor path never fed ArcSoft faster than one frame per 80 ms.
+constexpr int64_t kMinFrameIntervalMs = 80;
 
-// A cancellation signal backed by the vendor HAL's cancel(), so the framework
-// can abort an in-flight enroll/authenticate.
-class Cancellation : public common::BnCancellationSignal {
-  public:
-    explicit Cancellation(std::function<void()> onCancel) : mOnCancel(std::move(onCancel)) {}
-
-    ndk::ScopedAStatus cancel() override {
-        if (!mCancelled.exchange(true) && mOnCancel) mOnCancel();
-        return ndk::ScopedAStatus::ok();
-    }
-
-  private:
-    std::atomic<bool> mCancelled{false};
-    std::function<void()> mOnCancel;
-};
-
-AuthenticationFrame authenticationFrame(AcquiredInfo info, int32_t vendorCode) {
-    AuthenticationFrame frame;
-    frame.data.acquiredInfo = info;
-    frame.data.vendorCode = vendorCode;
-    return frame;
-}
-
-EnrollmentFrame enrollmentFrame(AcquiredInfo info, int32_t vendorCode, EnrollmentStage stage) {
-    EnrollmentFrame frame;
-    frame.stage = stage;
-    frame.data.acquiredInfo = info;
-    frame.data.vendorCode = vendorCode;
-    return frame;
+motoface::AuthTokenView toView(const keymaster::HardwareAuthToken& hat) {
+    motoface::AuthTokenView v;
+    v.challenge = hat.challenge;
+    v.authenticatorType = static_cast<int32_t>(hat.authenticatorType);
+    v.mac = hat.mac;
+    return v;
 }
 
 }  // namespace
 
-Session::Session(std::shared_ptr<HidlFace> hal, int32_t userId,
+// One enroll/authenticate run: a worker thread, the frame source feeding it and
+// a single-slot frame queue (the newest frame wins, old ones are dropped).
+class Operation : public common::BnCancellationSignal {
+  public:
+    Operation(std::unique_ptr<FrameSource> source, std::shared_ptr<ISessionCallback> cb)
+        : mSource(std::move(source)), mCb(std::move(cb)) {}
+
+    ~Operation() override {
+        cancelAndJoin();
+        stopPreview();
+    }
+
+    // Must be set before start(). The renderer holds its own surface reference.
+    void setPreview(std::unique_ptr<PreviewRenderer> preview) { mPreview = std::move(preview); }
+
+    // Stops drawing (idempotent). The renderer stays allocated so a late camera
+    // callback can still call submit() safely; it just does nothing.
+    void stopPreview() {
+        if (mPreview) mPreview->stop();
+    }
+
+    // Runs `body` on a worker thread once frames are flowing. Returns false when
+    // the camera could not be started.
+    bool start(std::function<void(Operation&)> body) {
+        bool ok = mSource->start([this](motoface::Nv21Frame&& f) {
+            // Camera thread: hand a copy to the preview (non-blocking) before the
+            // frame moves to the engine slot.
+            if (mPreview) mPreview->submit(f);
+            std::lock_guard lock(mMutex);
+            mFrame = std::move(f);
+            mHasFrame = true;
+            mCv.notify_one();
+        });
+        if (!ok) return false;
+        mThread = std::thread([this, body = std::move(body)] {
+            body(*this);
+            mSource->stop();
+            stopPreview();
+            if (cancelled() && !mEnded) mCb->onError(Error::CANCELED, 0);
+        });
+        return true;
+    }
+
+    // ICancellationSignal
+    ndk::ScopedAStatus cancel() override {
+        cancelAndJoin();
+        return ndk::ScopedAStatus::ok();
+    }
+
+    bool cancelled() const { return mCancelled.load(); }
+    // The operation reached a terminal callback on its own: do not add CANCELED.
+    // The preview stops first, so nothing is drawn after the framework is told the
+    // enrollment is over (it releases the surface right after).
+    void markEnded() {
+        mEnded = true;
+        stopPreview();
+    }
+
+    bool waitFrame(motoface::Nv21Frame* out, std::chrono::milliseconds timeout) {
+        std::unique_lock lock(mMutex);
+        mCv.wait_for(lock, timeout, [this] { return mHasFrame || mCancelled.load(); });
+        if (!mHasFrame || mCancelled.load()) return false;
+        *out = std::move(mFrame);
+        mHasFrame = false;
+        return true;
+    }
+
+    ISessionCallback& cb() { return *mCb; }
+
+  private:
+    void cancelAndJoin() {
+        {
+            std::lock_guard lock(mMutex);
+            mCancelled = true;
+            mCv.notify_all();
+        }
+        if (mThread.joinable() && std::this_thread::get_id() != mThread.get_id()) mThread.join();
+    }
+
+    std::unique_ptr<FrameSource> mSource;
+    std::unique_ptr<PreviewRenderer> mPreview;
+    std::shared_ptr<ISessionCallback> mCb;
+    std::thread mThread;
+    std::mutex mMutex;
+    std::condition_variable mCv;
+    motoface::Nv21Frame mFrame;
+    bool mHasFrame = false;
+    std::atomic<bool> mCancelled{false};
+    std::atomic<bool> mEnded{false};
+};
+
+Session::Session(std::shared_ptr<Shared> shared, int32_t userId,
                  std::shared_ptr<ISessionCallback> cb)
-    : mHal(std::move(hal)), mState(std::make_shared<SessionState>()) {
-    mState->userId = userId;
-    mState->cb = std::move(cb);
+    : mShared(std::move(shared)), mUserId(userId), mCb(std::move(cb)),
+      mStore(mShared->userDir(userId)) {
+    motoface::LockoutRecord rec = mStore.loadLockout();
+    mLockout.restore(rec.failures, rec.permanent);
 
-    std::shared_ptr<SessionState> state = mState;
-
-    // The vendor HAL has a single client slot: every callback is routed to the
-    // session that is currently registered.
-    mGeneration = mHal->setEvents({
-            .onEnrollResult =
-                    [state](int32_t faceId, int32_t remaining) {
-                        state->enrollmentId = faceId;
-                        if (remaining == 0) {
-                            state->enrolling = false;
-                            state->cb->onEnrollmentFrame(enrollmentFrame(
-                                    AcquiredInfo::GOOD, 0, EnrollmentStage::ENROLLMENT_FINISHED));
-                        }
-                        state->cb->onEnrollmentProgress(faceId, remaining);
-                    },
-            .onAuthenticated =
-                    [state](int32_t faceId, const std::vector<uint8_t>& hat) {
-                        state->authenticating = false;
-                        if (faceId == 0) {
-                            state->cb->onAuthenticationFailed();
-                            return;
-                        }
-                        state->enrollmentId = faceId;
-                        state->cb->onAuthenticationSucceeded(faceId, fromHidlHat(hat));
-                    },
-            .onAcquired =
-                    [state](int32_t acquiredInfo, int32_t vendorCode) {
-                        AcquiredInfo info = toAcquiredInfo(acquiredInfo);
-                        if (state->enrolling) {
-                            state->cb->onEnrollmentFrame(enrollmentFrame(
-                                    info, vendorCode, EnrollmentStage::HOLD_STILL_IN_CENTER));
-                        } else if (state->authenticating) {
-                            state->cb->onAuthenticationFrame(authenticationFrame(info, vendorCode));
-                        }
-                    },
-            .onError =
-                    [state](int32_t error, int32_t vendorCode) {
-                        // Any error ends the operation in flight.
-                        state->enrolling = false;
-                        state->authenticating = false;
-                        if (error == kHidlErrorLockout) {
-                            state->cb->onLockoutTimed(kLockoutTimedDurationMs);
-                        } else if (error == kHidlErrorLockoutPermanent) {
-                            state->cb->onLockoutPermanent();
-                        } else if (std::optional<Error> mapped = toError(error)) {
-                            state->cb->onError(*mapped, vendorCode);
-                        }
-                    },
-            .onRemoved =
-                    [state](const std::vector<int32_t>& removed) {
-                        state->enrollmentId = 0;
-                        state->cb->onEnrollmentsRemoved(removed);
-                    },
-            .onEnumerate =
-                    [state](const std::vector<int32_t>& faceIds) {
-                        if (!faceIds.empty()) state->enrollmentId = faceIds.front();
-                        state->cb->onEnrollmentsEnumerated(faceIds);
-                    },
-            .onLockoutChanged =
-                    [state](uint64_t duration) {
-                        if (duration == 0) {
-                            state->cb->onLockoutCleared();
-                        } else if (duration == UINT64_MAX) {
-                            state->cb->onLockoutPermanent();
-                        } else {
-                            state->cb->onLockoutTimed(static_cast<int64_t>(duration));
-                        }
-                    },
-    });
+    std::string error;
+    std::optional<motoface::StoredFace> stored = mStore.load(&error);
+    std::vector<motoface::FeatureBlob> features;
+    if (stored) {
+        features = stored->features;
+        if (mShared->engine->setTemplates(features)) {
+            mEnrollmentId = stored->enrollmentId;
+        } else {
+            LOG(ERROR) << "SDK rejected the stored templates of user " << mUserId;
+            mReenrollRequired = true;
+        }
+    } else {
+        mShared->engine->setTemplates({});
+        if (!error.empty()) {
+            LOG(ERROR) << "Stored face of user " << mUserId << " unusable: " << error;
+            mReenrollRequired = true;
+        }
+    }
 }
 
 Session::~Session() {
-    mHal->clearEvents(mGeneration);
+    cancelCurrent();
 }
 
-bool Session::prepare() {
-    // Also fails when the vendor HAL is gone.
-    if (!mHal->setActiveUser(mState->userId)) {
-        mState->cb->onError(Error::HW_UNAVAILABLE, 0);
-        return false;
+void Session::cancelCurrent() {
+    std::shared_ptr<Operation> op;
+    {
+        std::lock_guard lock(mMutex);
+        op = std::move(mOp);
     }
-    return true;
+    if (op) op->cancel();
 }
 
-std::shared_ptr<common::ICancellationSignal> Session::cancellation() {
-    std::shared_ptr<HidlFace> hal = mHal;
-    return ndk::SharedRefBase::make<Cancellation>([hal] { hal->cancel(); });
+std::shared_ptr<common::ICancellationSignal> Session::startOperation(
+        std::shared_ptr<Operation> op) {
+    std::lock_guard lock(mMutex);
+    mOp = op;
+    return op;
+}
+
+void Session::persistLockout() {
+    if (!mStore.saveLockout({mLockout.failures(), mLockout.permanent()})) {
+        LOG(ERROR) << "Could not persist the lockout counter";
+    }
+}
+
+bool Session::reportLockout(int64_t now) {
+    int64_t remaining = 0;
+    motoface::LockoutTracker::State s;
+    {
+        std::lock_guard lock(mMutex);
+        s = mLockout.state(now, &remaining);
+    }
+    if (s == motoface::LockoutTracker::State::Permanent) {
+        mCb->onLockoutPermanent();
+        return true;
+    }
+    if (s == motoface::LockoutTracker::State::Timed) {
+        mCb->onLockoutTimed(remaining);
+        return true;
+    }
+    return false;
 }
 
 ndk::ScopedAStatus Session::generateChallenge() {
-    // The vendor trusted app issues the challenge for the user it was last
-    // pointed at, and that challenge is what the HAT for enroll() or
-    // resetLockout() is later checked against.
-    if (!prepare()) return ndk::ScopedAStatus::ok();
-
-    int64_t challenge = mHal->generateChallenge(kChallengeTimeoutSec);
-    if (challenge < 0) {
-        mState->cb->onError(Error::HW_UNAVAILABLE, 0);
-        return ndk::ScopedAStatus::ok();
+    int64_t challenge;
+    {
+        std::lock_guard lock(mShared->challengeMutex);
+        challenge = mShared->challenges.generate(nowMs());
     }
-    mState->cb->onChallengeGenerated(challenge);
+    if (challenge == 0) {
+        mCb->onError(Error::HW_UNAVAILABLE, 0);
+    } else {
+        mCb->onChallengeGenerated(challenge);
+    }
     return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus Session::revokeChallenge(int64_t challenge) {
-    // The pending challenge is per user, so revoke this session's.
-    if (!prepare()) return ndk::ScopedAStatus::ok();
-
-    mHal->revokeChallenge();
-    mState->cb->onChallengeRevoked(challenge);
+    {
+        std::lock_guard lock(mShared->challengeMutex);
+        mShared->challenges.revoke(challenge);
+    }
+    mCb->onChallengeRevoked(challenge);
     return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus Session::getEnrollmentConfig(EnrollmentType,
                                                 std::vector<EnrollmentStageConfig>* return_val) {
-    // The vendor engine does not expose an enrollment stage configuration.
-    *return_val = {};
+    return_val->clear();
     return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus Session::enroll(const keymaster::HardwareAuthToken& hat, EnrollmentType,
-                                   const std::vector<Feature>& features,
-                                   const std::optional<NativeHandle>& /*previewSurface*/,
+                                   const std::vector<Feature>&,
+                                   const std::optional<NativeHandle>& previewSurface,
                                    std::shared_ptr<common::ICancellationSignal>* return_val) {
-    *return_val = cancellation();
-    if (mClosed) return ndk::ScopedAStatus::ok();
-    if (!prepare()) return ndk::ScopedAStatus::ok();
-
-    // AIDL lists the features to enable, HIDL takes the ones to disable. Keep
-    // the vendor default for REQUIRE_ATTENTION and only relax diversity.
-    bool diverse = std::find(features.begin(), features.end(),
-                             Feature::REQUIRE_DIVERSE_POSES) != features.end();
-    std::vector<int32_t> disabled;
-    if (!diverse) disabled.push_back(kHidlFeatureRequireDiversity);
-
-    mState->enrolling = true;
-    if (!mHal->enroll(toHidlHat(hat), kEnrollTimeoutSec, disabled)) {
-        mState->enrolling = false;
-        mState->cb->onError(Error::UNABLE_TO_PROCESS, 0);
+    // The deprecated NativeHandle preview cannot be turned into a window from here;
+    // since V5 the framework sends a Surface through enrollWithOptions().
+    if (previewSurface.has_value()) {
+        LOG(INFO) << "Legacy NativeHandle preview ignored; the preview needs enrollWithOptions";
     }
+    return enrollImpl(hat, nullptr, return_val);
+}
+
+ndk::ScopedAStatus Session::enrollImpl(const keymaster::HardwareAuthToken& hat,
+                                       ANativeWindow* preview,
+                                       std::shared_ptr<common::ICancellationSignal>* return_val) {
+    *return_val = nullptr;
+    if (mClosed) return ndk::ScopedAStatus::ok();
+
+    std::string why;
+    bool valid;
+    {
+        std::lock_guard lock(mShared->challengeMutex);
+        valid = mShared->challenges.validate(toView(hat), nowMs(), &why);
+    }
+    if (!valid) {
+        LOG(WARNING) << "Rejecting enroll: " << why;
+        mCb->onError(Error::UNABLE_TO_PROCESS, 0);
+        return ndk::ScopedAStatus::ok();
+    }
+    {
+        std::lock_guard lock(mMutex);
+        if (mEnrollmentId) {  // maxEnrollmentsPerUser = 1; the framework removes first
+            mCb->onError(Error::NO_SPACE, 0);
+            return ndk::ScopedAStatus::ok();
+        }
+    }
+
+    cancelCurrent();
+    auto source = createFrameSource();
+    if (source == nullptr) {
+        mCb->onError(Error::HW_UNAVAILABLE, 0);
+        return ndk::ScopedAStatus::ok();
+    }
+    auto op = ndk::SharedRefBase::make<Operation>(std::move(source), mCb);
+    if (preview != nullptr) {
+        op->setPreview(std::make_unique<PreviewRenderer>(preview));
+    }
+    const int32_t enrollmentId = motoface::TemplateStore::randomEnrollmentId();
+    if (!op->start([this, enrollmentId](Operation& o) { runEnroll(o, enrollmentId); })) {
+        mCb->onError(Error::HW_UNAVAILABLE, 0);
+        return ndk::ScopedAStatus::ok();
+    }
+    *return_val = startOperation(op);
     return ndk::ScopedAStatus::ok();
 }
 
-ndk::ScopedAStatus Session::authenticate(
-        int64_t operationId, std::shared_ptr<common::ICancellationSignal>* return_val) {
-    *return_val = cancellation();
-    if (mClosed) return ndk::ScopedAStatus::ok();
-    if (!prepare()) return ndk::ScopedAStatus::ok();
+void Session::runEnroll(Operation& op, int32_t enrollmentId) {
+    motoface::ArcEngine& engine = *mShared->engine;
+    engine.beginEnrollment();
+    const int64_t deadline = nowMs() + kEnrollTimeoutMs;
+    int64_t lastProcessed = 0;
 
-    mState->authenticating = true;
-    if (!mHal->authenticate(operationId)) {
-        mState->authenticating = false;
-        mState->cb->onError(Error::UNABLE_TO_PROCESS, 0);
+    while (!op.cancelled()) {
+        if (nowMs() > deadline) {
+            op.markEnded();
+            op.cb().onError(Error::TIMEOUT, 0);
+            return;
+        }
+        motoface::Nv21Frame frame;
+        if (!op.waitFrame(&frame, std::chrono::milliseconds(100))) continue;
+        if (nowMs() - lastProcessed < kMinFrameIntervalMs) continue;
+        lastProcessed = nowMs();
+
+        motoface::EnrollResult r = engine.enrollFrame(frame);
+        switch (r.state) {
+            case motoface::EnrollState::NoFace: {
+                EnrollmentFrame f;
+                f.data.acquiredInfo = AcquiredInfo::NOT_DETECTED;
+                f.data.vendorCode = r.sdkStatus;
+                op.cb().onEnrollmentFrame(f);
+                break;
+            }
+            case motoface::EnrollState::Rejected: {
+                // A face was found but the extractor refused the frame. Like the
+                // vendor app, keep going; only the timeout ends the attempt. The
+                // SDK status is passed as the vendor code and logged so the
+                // meaning of each code can be learnt from real runs.
+                LOG(INFO) << "Enrollment frame rejected, sdk="
+                          << motoface::arc::statusText(r.sdkStatus)
+                          << (r.partialFace ? " (vendor: partial face)" : "");
+                EnrollmentFrame f;
+                f.data.acquiredInfo = AcquiredInfo::INSUFFICIENT;
+                f.data.vendorCode = r.sdkStatus;
+                op.cb().onEnrollmentFrame(f);
+                break;
+            }
+            case motoface::EnrollState::NeedMore: {
+                int32_t remaining = std::max(1, r.framesRequired - r.framesAccepted);
+                op.cb().onEnrollmentProgress(enrollmentId, remaining);
+                break;
+            }
+            case motoface::EnrollState::Completed: {
+                motoface::StoredFace stored;
+                stored.enrollmentId = enrollmentId;
+                stored.features = std::move(r.features);
+                op.markEnded();
+                if (!mStore.save(stored)) {
+                    LOG(ERROR) << "Could not store the new face; discarding it";
+                    engine.setTemplates({});
+                    op.cb().onError(Error::UNABLE_TO_PROCESS, 0);
+                    return;
+                }
+                {
+                    std::lock_guard lock(mMutex);
+                    mEnrollmentId = enrollmentId;
+                    mReenrollRequired = false;
+                    mLockout.reset();
+                }
+                persistLockout();
+                op.cb().onEnrollmentProgress(enrollmentId, 0);
+                return;
+            }
+            case motoface::EnrollState::Error:
+                LOG(ERROR) << "Enrollment SDK error " << motoface::arc::statusText(r.sdkStatus);
+                op.markEnded();
+                op.cb().onError(Error::UNABLE_TO_PROCESS, r.sdkStatus);
+                return;
+        }
     }
+}
+
+ndk::ScopedAStatus Session::authenticate(
+        int64_t /*operationId*/, std::shared_ptr<common::ICancellationSignal>* return_val) {
+    *return_val = nullptr;
+    if (mClosed) return ndk::ScopedAStatus::ok();
+
+    {
+        std::lock_guard lock(mMutex);
+        if (mReenrollRequired) {
+            mCb->onError(Error::REENROLL_REQUIRED, 0);
+            return ndk::ScopedAStatus::ok();
+        }
+        if (!mEnrollmentId) {
+            mCb->onError(Error::UNABLE_TO_PROCESS, 0);
+            return ndk::ScopedAStatus::ok();
+        }
+    }
+    if (reportLockout(nowMs())) return ndk::ScopedAStatus::ok();
+
+    cancelCurrent();
+    auto source = createFrameSource();
+    if (source == nullptr) {
+        mCb->onError(Error::HW_UNAVAILABLE, 0);
+        return ndk::ScopedAStatus::ok();
+    }
+    auto op = ndk::SharedRefBase::make<Operation>(std::move(source), mCb);
+    if (!op->start([this](Operation& o) { runAuthenticate(o); })) {
+        mCb->onError(Error::HW_UNAVAILABLE, 0);
+        return ndk::ScopedAStatus::ok();
+    }
+    *return_val = startOperation(op);
     return ndk::ScopedAStatus::ok();
+}
+
+void Session::runAuthenticate(Operation& op) {
+    motoface::ArcEngine& engine = *mShared->engine;
+    motoface::AuthAttempt attempt(nowMs());
+    int64_t lastProcessed = 0;
+
+    while (!op.cancelled()) {
+        motoface::AuthAttempt::Action action = attempt.onTick(nowMs());
+        motoface::AuthResult result;
+        if (action == motoface::AuthAttempt::Action::Continue) {
+            motoface::Nv21Frame frame;
+            if (!op.waitFrame(&frame, std::chrono::milliseconds(100))) continue;
+            if (nowMs() - lastProcessed < kMinFrameIntervalMs) continue;
+            lastProcessed = nowMs();
+            result = engine.authenticateFrame(frame);
+            LOG(DEBUG) << "auth frame verdict=" << static_cast<int>(result.verdict)
+                       << " sdk=" << motoface::arc::statusText(result.sdkStatus)
+                       << " flag=" << result.matchFlag;
+            if (result.verdict == motoface::AuthVerdict::NoFace) {
+                AuthenticationFrame f;
+                f.data.acquiredInfo = AcquiredInfo::NOT_DETECTED;
+                op.cb().onAuthenticationFrame(f);
+            }
+            action = attempt.onResult(result, nowMs());
+        }
+
+        switch (action) {
+            case motoface::AuthAttempt::Action::Continue:
+                break;
+            case motoface::AuthAttempt::Action::Succeed: {
+                int32_t id;
+                {
+                    std::lock_guard lock(mMutex);
+                    mLockout.recordSuccess();
+                    id = mEnrollmentId.value_or(0);
+                }
+                persistLockout();
+                op.markEnded();
+                // CONVENIENCE sensor: the result must carry no attestation, so the
+                // token is left empty (see AuthenticateSuccess.hat).
+                AuthenticateSuccess success;
+                success.enrollmentId = id;
+                op.cb().onAuthenticationSucceededWithResult(success);
+                return;
+            }
+            case motoface::AuthAttempt::Action::Reject: {
+                int64_t remaining = 0;
+                motoface::LockoutTracker::State s;
+                {
+                    std::lock_guard lock(mMutex);
+                    s = mLockout.recordFailure(nowMs(), &remaining);
+                }
+                persistLockout();
+                op.markEnded();
+                op.cb().onAuthenticationFailed();
+                if (s == motoface::LockoutTracker::State::Permanent) op.cb().onLockoutPermanent();
+                else if (s == motoface::LockoutTracker::State::Timed) op.cb().onLockoutTimed(remaining);
+                return;
+            }
+            case motoface::AuthAttempt::Action::Timeout:
+                op.markEnded();
+                op.cb().onError(Error::TIMEOUT, 0);
+                return;
+        }
+    }
 }
 
 ndk::ScopedAStatus Session::detectInteraction(
         std::shared_ptr<common::ICancellationSignal>* return_val) {
-    *return_val = cancellation();
+    *return_val = nullptr;
     // getSensorProps() advertises supportsDetectInteraction = false.
-    mState->cb->onError(Error::UNABLE_TO_PROCESS, 0);
+    mCb->onError(Error::UNABLE_TO_PROCESS, 0);
     return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus Session::enumerateEnrollments() {
-    if (!prepare()) return ndk::ScopedAStatus::ok();
-    if (!mHal->enumerate()) mState->cb->onEnrollmentsEnumerated({});
+    std::vector<int32_t> ids;
+    {
+        std::lock_guard lock(mMutex);
+        if (mEnrollmentId) ids.push_back(*mEnrollmentId);
+    }
+    mCb->onEnrollmentsEnumerated(ids);
     return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus Session::removeEnrollments(const std::vector<int32_t>& enrollmentIds) {
-    if (enrollmentIds.empty() || !prepare()) {
-        mState->cb->onEnrollmentsRemoved(enrollmentIds);
-        return ndk::ScopedAStatus::ok();
-    }
-    // The vendor HAL removes one template per call; 0 removes everything.
-    for (int32_t id : enrollmentIds) {
-        if (!mHal->remove(id)) {
-            mState->cb->onError(Error::UNABLE_TO_REMOVE, 0);
-            return ndk::ScopedAStatus::ok();
+    cancelCurrent();
+    std::vector<int32_t> removed;
+    bool failed = false;
+    {
+        std::lock_guard lock(mMutex);
+        if (mEnrollmentId &&
+            std::find(enrollmentIds.begin(), enrollmentIds.end(), *mEnrollmentId) !=
+                    enrollmentIds.end()) {
+            // The lockout counter deliberately survives a removal: deleting and
+            // re-enrolling must not be a way around it.
+            std::string unused;
+            bool hadFile = mStore.load(&unused).has_value();
+            if (mStore.remove() || !hadFile) {
+                mShared->engine->setTemplates({});
+                removed.push_back(*mEnrollmentId);
+                mEnrollmentId.reset();
+            } else {
+                failed = true;
+            }
         }
+    }
+    persistLockout();  // remove() also deleted the lockout record
+    if (failed) {
+        mCb->onError(Error::UNABLE_TO_REMOVE, 0);
+    } else {
+        mCb->onEnrollmentsRemoved(removed);
     }
     return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus Session::getFeatures() {
-    if (!prepare()) return ndk::ScopedAStatus::ok();
-
-    std::vector<Feature> enabled;
-    int32_t id = faceId();
-    if (id == 0) {
-        // No enrollment for this user: the framework cannot have features.
-        mState->cb->onError(Error::UNABLE_TO_PROCESS, 0);
-        return ndk::ScopedAStatus::ok();
-    }
-
-    // Both features are on unless the vendor engine reports them off.
-    bool attention = true;
-    mHal->getFeature(kHidlFeatureRequireAttention, id, &attention);
-    if (attention) enabled.push_back(Feature::REQUIRE_ATTENTION);
-
-    bool diversity = true;
-    mHal->getFeature(kHidlFeatureRequireDiversity, id, &diversity);
-    if (diversity) enabled.push_back(Feature::REQUIRE_DIVERSE_POSES);
-
-    mState->cb->onFeaturesRetrieved(enabled);
+    mCb->onFeaturesRetrieved({});
     return ndk::ScopedAStatus::ok();
 }
 
-ndk::ScopedAStatus Session::setFeature(const keymaster::HardwareAuthToken& hat, Feature feature,
-                                       bool enabled) {
-    int32_t id = faceId();
-    int32_t hidlFeature = toHidlFeature(feature);
-    if (id == 0 || hidlFeature == 0 || !prepare() ||
-        !mHal->setFeature(hidlFeature, enabled, toHidlHat(hat), id)) {
-        mState->cb->onError(Error::UNABLE_TO_PROCESS, 0);
-        return ndk::ScopedAStatus::ok();
-    }
-    mState->cb->onFeatureSet(feature);
+ndk::ScopedAStatus Session::setFeature(const keymaster::HardwareAuthToken&, Feature, bool) {
+    // No feature is advertised, so there is nothing to toggle.
+    mCb->onError(Error::UNABLE_TO_PROCESS, 0);
     return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus Session::getAuthenticatorId() {
-    // The id lives in the vendor trusted app and is issued per user, so the
-    // engine has to be pointed at this session's user before it can be read.
-    if (!prepare()) return ndk::ScopedAStatus::ok();
-
-    std::optional<int64_t> id = mHal->getAuthenticatorId();
-    if (!id) {
-        mState->cb->onError(Error::HW_UNAVAILABLE, 0);
-        return ndk::ScopedAStatus::ok();
-    }
-    mState->cb->onAuthenticatorIdRetrieved(*id);
+    // A CONVENIENCE sensor takes no part in keystore key binding.
+    mCb->onAuthenticatorIdRetrieved(0);
     return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus Session::invalidateAuthenticatorId() {
-    // HIDL 1.0 has no call to rotate the id. Report the engine's current one,
-    // after the same per-user switch, so the value the framework caches keeps
-    // matching the id the engine puts into authentication tokens.
-    if (!prepare()) return ndk::ScopedAStatus::ok();
-
-    std::optional<int64_t> id = mHal->getAuthenticatorId();
-    if (!id) {
-        mState->cb->onError(Error::HW_UNAVAILABLE, 0);
-        return ndk::ScopedAStatus::ok();
-    }
-    mState->cb->onAuthenticatorIdInvalidated(*id);
+    mCb->onAuthenticatorIdInvalidated(0);
     return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus Session::resetLockout(const keymaster::HardwareAuthToken& hat) {
-    // Lockout is tracked per user; the HAT is only accepted for the user the
-    // engine is currently pointed at.
-    if (!prepare()) return ndk::ScopedAStatus::ok();
-
-    if (!mHal->resetLockout(toHidlHat(hat))) {
-        mState->cb->onError(Error::UNABLE_TO_PROCESS, 0);
+    motoface::AuthTokenView v = toView(hat);
+    // The challenge of a lockout-reset token is not one of ours; only the shape
+    // and the credential type can be checked (the MAC needs TEE keys).
+    if (v.authenticatorType != motoface::ChallengeManager::kAuthenticatorPassword ||
+        v.mac.size() != motoface::ChallengeManager::kGatekeeperMacBytes) {
+        LOG(WARNING) << "Rejecting resetLockout with a malformed token";
+        mCb->onError(Error::UNABLE_TO_PROCESS, 0);
+        return ndk::ScopedAStatus::ok();
     }
+    {
+        std::lock_guard lock(mMutex);
+        mLockout.reset();
+    }
+    persistLockout();
+    mCb->onLockoutCleared();
     return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus Session::close() {
     mClosed = true;
-    mState->enrolling = false;
-    mState->authenticating = false;
-    mHal->clearEvents(mGeneration);
-    mState->cb->onSessionClosed();
+    cancelCurrent();
+    mCb->onSessionClosed();
     return ndk::ScopedAStatus::ok();
 }
 
@@ -363,8 +581,10 @@ ndk::ScopedAStatus Session::onContextChanged(const common::OperationContext&) {
 ndk::ScopedAStatus Session::enrollWithOptions(
         const FaceEnrollOptions& options,
         std::shared_ptr<common::ICancellationSignal>* return_val) {
-    return enroll(options.hardwareAuthToken, options.enrollmentType, options.features,
-                  options.nativeHandlePreview, return_val);
+    // Since V5 the preview arrives as a Surface (nativeHandlePreview is deprecated).
+    ANativeWindow* preview =
+            options.surfacePreview.has_value() ? options.surfacePreview->get() : nullptr;
+    return enrollImpl(options.hardwareAuthToken, preview, return_val);
 }
 
 }  // namespace aidl::android::hardware::biometrics::face
