@@ -6,16 +6,18 @@ FaceID SDK Motorola ships (`libarcsoft_faceid.so` + `libmpbase.so`) directly. It
 replaces `MotoFaceUnlockArcSoft.apk`, `libarcsoft-lib.so` (the vendor JNI bridge)
 and the Binder bridge in front of them.
 
-Status: working on rtwo (Moto X40): the front camera opens, real 640x480 frames reach
-ArcSoft, enrollment (with the live preview), authentication and removal succeed. Templates are not wrapped with a KeyMint key (a
+Status: working on rtwo (Moto X40) with SELinux enforcing: the front camera opens, real
+640x480 frames reach ArcSoft, enrollment (with the live preview), authentication and removal
+succeed, and no avc denial is left. Templates are not wrapped with a KeyMint key (a
 deliberate decision, see "Security model").
 
 ## Building it
 
 Add `android.hardware.biometrics.face-service.arcsoft.motorola` to `PRODUCT_PACKAGES`
-on a device that ships the ArcSoft SDK. There is no build-time switch: this directory
-builds the ArcSoft implementation only, so a device with a vendor HIDL face engine
-needs a HAL of its own rather than a flag here.
+on a device that ships the ArcSoft SDK, and the bring-up tool `face-arcfi-tool` to
+`PRODUCT_PACKAGES_DEBUG` (debug builds only). There is no build-time switch: this
+directory builds the ArcSoft implementation only, so a device with a vendor HIDL face
+engine needs a HAL of its own rather than a flag here.
 
 ## What the vendor APK did, and where it lives now
 
@@ -58,7 +60,7 @@ bridge does it:
 ## SDK status codes: what is known
 
 Sources: the vendor APK's `ArcImpl.convertErrorCode` and `FaceAuthService`
-bytecode, the JNI bridge, and the first on-device runs.
+bytecode, the JNI bridge, and the first on-device `face-arcfi-tool` run.
 
 | SDK status | Seen from | What we know |
 |---|---|---|
@@ -117,10 +119,10 @@ vendor domain like this one, so its callbacks could not reach the HAL. The provi
 the interface vendor policy covers (`hal_camera.te` lets it call its clients).
 
 * Provider: the first declared non-external `ICameraProvider` instance
-  (`vendor_qti/0` on rtwo).
+  (`vendor_qti/0` on rtwo); `vendor.face.motorola.camera_provider` overrides it.
 * Camera: the first device with `LENS_FACING_FRONT` that lists 640x480
-  YUV_420_888, the way the vendor app picked by facing rather than by fixed id (it is
-  `1` on rtwo). All candidates are logged.
+  YUV_420_888, preferring id `1` (`vendor.face.motorola.camera_id`), the way the
+  vendor app picked by facing rather than by fixed id. All candidates are logged.
 * One 640x480 YUV_420_888 output stream, 2-4 `AHardwareBuffer`s (CPU read), the
   `PREVIEW` template, repeated requests; each result is converted with
   `yuv420ToNv21()` (real plane/pixel strides from `AHardwareBuffer_lockPlanes`)
@@ -166,6 +168,16 @@ the interface vendor policy covers (`hal_camera.te` lets it call its clients).
   BUFFER (stream 0) errors: the HAL could not produce metadata or fill the buffer.
   That does not say why; that needs the CamX log.
 
+Bring-up switches (no rebuild), read at the start of each operation. **They are honoured only
+on builds with `ro.debuggable=1`** (`DebugProperties.h`); on a user build the defaults always
+apply, so no property can change how the camera or the matcher is driven, and none of them
+needs a property context:
+```
+setprop vendor.face.motorola.camera_vendor_tag 0     # no is_mot_faceunlock anywhere
+setprop vendor.face.motorola.camera_hal_bufmgr 0     # force client-managed (1 = HAL-managed)
+setprop vendor.face.motorola.camera_width 1280       # and ..._height 720
+setprop vendor.face.motorola.camera_id 1
+```
 Logs worth reading with the HAL's: `HalStream: ... producerUsage= consumerUsage=
 overrideFormat= overrideDataSpace=`, `PREVIEW template: N bytes`, `Session
 parameters: N bytes`, `First frame delivered`. What to collect on a failure:
@@ -192,6 +204,12 @@ Known risks, to be settled with logs:
   each case is logged and fails closed.
 * SELinux: see the "SELinux" section.
 
+`DirectoryFrameSource` (debug builds, `setprop vendor.face.motorola.frame_source
+dir`) replays `.nv21` files from `/data/vendor/face_motorola_test/frames`, so the
+enroll/unlock UI and lockout can be exercised without the camera. The HAL domain has no
+rule for that directory (a debug-only path does not belong in the shipped policy), so with
+SELinux enforcing use `setenforce 0` or a local rule while testing with it.
+
 ## Enrollment preview
 
 Lineage's Settings (`config_face_enroll_hal_owns_camera = true`) creates a
@@ -212,9 +230,70 @@ deprecated and not used). A device with one front camera must report
 * The preview stops before the terminal enrollment callback, because the framework
   releases the surface right after it. A surface that cannot be locked makes the
   renderer give up after about two seconds; the enrollment itself is never affected.
-* Size: the renderer asks for a 480x480 buffer and the compositor scales it. Overlaying
+* Size: the renderer asks for a 480x480 buffer (`vendor.face.motorola.preview_size`,
+  0 keeps the surface's own size) and the compositor scales it. Overlaying
   `face_preview_width/height` to 480 in the device tree makes the two agree.
 * Not handled: a device rotated away from its natural orientation during enrollment.
+
+## SELinux
+
+The policy is in `hardware/motorola/sepolicy/qti/`, not here, because the domain is shared by
+every device using that directory:
+
+* `vendor-face-arcsoft/hal_face_motorola_arcsoft.te`: the `hal_face_motorola_arcsoft` domain,
+  `hal_server_domain(..., hal_face)` and the camera, allocator, GPU and SurfaceFlinger rules.
+  It is self-contained, so `SEPolicy.mk` adds the directory unconditionally and there is no
+  make variable to set and no Soong switch to keep in sync with it.
+
+Evidence for every rule (rtwo, enforcing run, then a permissive run to see all denials):
+
+| Observation | Rule |
+|---|---|
+| camera provider and allocator worked with no denial | `typeattribute ... hal_camera_client` and `hal_graphics_allocator_client` |
+| preview black: `denied { read }` then `{ open }`, `{ write }`, `{ map }` on `kgsl-3d0` (`gpu_device`), then `validateBufferSize failed`, `registerBuffer failed`, `ANativeWindow_lock failed: 3` | `allow ... gpu_device:chr_file { getattr open read write ioctl map }` |
+| `denied { use } path="anon_inode:sync_file" tcontext=surfaceflinger` | `allow ... surfaceflinger:fd use` |
+
+Those are the only denials for the domain in the permissive run, which covered enrollment with
+the preview, several unlocks and a removal; no `audit_lost` / `rate limit exceeded` line falls
+inside it, and nothing denies anyone else access to this domain.
+
+* The GPU node is needed because Qualcomm's gralloc client code (`libadreno_utils`, `libgsl`, both
+  mapped into this process) validates an imported RGBA buffer by opening and mapping it. Anything
+  that produces RGB buffers for another process ends there (`rs` and `gpu_sphal_domain` have the
+  same access in system/sepolicy). It is the GPU driver's ioctl surface, so it is an explicit
+  set and not `rw_file_perms`. `getattr` and `ioctl` were granted during the run that revealed
+  `write` and `map`, so they were never shown to be unneeded; the node is driven through ioctl.
+* The sync fence rule is the one stock `hal_camera` has, for the same reason: this process is the
+  producer of the consumer's BufferQueue.
+* `hal_client_domain(hal_face_motorola, hal_camera)` must not be used: in the recovery policy
+  (`target_full_treble` not `true`) it also does `typeattribute $1 hal_camera`, which violates
+  `neverallow { halserverdomain -hal_camera_server } camera_device:chr_file *`.
+* The earlier `setattr` denial on the data directory was a `chmod()` in this code, not a
+  missing rule; the stock `hal_face` policy gives `rw_dir_perms`, which has no `setattr`.
+* No neverallow in system/sepolicy covers this domain for these rules (the `gpu_device`
+  neverallows name specific app and zygote domains).
+
+To check for new denials after a change, put `permissive hal_face_motorola;` in the ArcSoft file
+temporarily (never commit it), exercise enroll/unlock/remove/reboot, and collect
+`adb logcat -b all -d | grep "avc: .*hal_face_motorola"` plus the same from `dmesg`.
+
+## Bring-up on a device
+
+1. Engine only, no camera, no framework:
+   ```
+   python3 tools/jpg_to_nv21.py photo.jpg frames --augment 24
+   adb root
+   adb push frames /data/vendor/face_motorola_test/frames
+   adb shell face-arcfi-tool enroll /data/vendor/face_motorola_test/frames 640 480
+   adb shell face-arcfi-tool auth   /data/vendor/face_motorola_test/frames 640 480
+   adb shell face-arcfi-tool auth   /path/to/another_person 640 480
+   ```
+   Every SDK status is printed in decimal and hex. Send that output: it is how
+   the unnamed 0x70xx codes, the meaning of the offset-20 flag, and whether
+   `Recognize` rejects spoofs are going to be settled.
+2. Through the framework: `adb shell setprop ctl.start vendor.face-hal-motorola-arcsoft`
+   (needs the VINTF fragment and SELinux; send `adb logcat -b all | grep -E
+   "avc: +denied|face"`).
 
 ## Tests (host, no Android tree)
 
