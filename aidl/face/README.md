@@ -85,10 +85,20 @@ used the same flag only to choose a vendor error message at timeout.
 
 ## Security model
 
-* Sensor strength `CONVENIENCE`. 2D RGB matching has no attestation and the
-  vendor code reads no liveness result (the SDK contains a LiveFace module; whether
-  `Recognize` uses it internally is **unverified**, so no anti-spoofing claim is
-  made). `AuthenticateSuccess.hat` must be empty for a non-strong sensor, so the
+* Sensor strength `CONVENIENCE`. 2D RGB matching has no attestation. The SDK links
+  a liveness component (`ArcSoft_LiveFace`), but it is not among the ten functions
+  the SDK exports, and control-flow analysis of the binary found no direct call
+  from any exported function into it, so there is no supported way for this HAL to
+  ask the SDK whether a face is live; no anti-spoofing claim is made for the
+  vendor matcher itself. `ReplayGuard` (`core/ReplayGuard.h`) adds a frozen-input
+  check of our own in `AuthAttempt`: authentication requires at least two matched
+  frames and a real change between some pair of them, which stops the simplest
+  attack (replaying one fixed image) and nothing more — a held photo, a moved
+  photo or a video all vary from frame to frame and pass exactly like a real face.
+  It must not be described as liveness detection or anti-spoofing to a person,
+  and it cannot tell a real change in the scene from a uniform shift in ambient
+  light (`core/ReplayGuard.h` documents this).
+* `AuthenticateSuccess.hat` must be empty for a non-strong sensor, so the
   HAL sends none. The framework still passes that empty token to Keystore
   (`AuthenticationClient` calls `addAuthToken` for every non-BiometricPrompt
   authentication; the strength only gates `resetLockoutTimeBound`); a token without a
@@ -108,6 +118,96 @@ used the same flag only to choose a vendor error message at timeout.
   `persist.faceunlock.authentication.skip` test bypass (accepts any face on
   non-production builds), the `isMotoDevice()` manufacturer gate, failed-face image
   dumps (`persist.debug.face.unlock`), HAT replay, `java.util.Random`.
+
+## What AOSP itself offers for liveness (none of it is "liveness")
+
+Checked directly in the `android.hardware.biometrics.face` and
+`android.hardware.biometrics.common` AIDL sources: there is no "liveness" or
+"spoof" concept anywhere in the contract (a text search for both words across
+the whole tree returns nothing). Liveness, if any, is entirely the vendor
+HAL's own business; AOSP only sees the self-declared `sensorStrength`
+(`CONVENIENCE`/`WEAK`/`STRONG`), which it does not verify. The three things in
+the AIDL that sound adjacent, and what they actually are:
+
+* `ISession::detectInteraction()` — detects that *something face-shaped* is in
+  front of the sensor, for attention-aware features (e.g. keeping the screen
+  on); it does not authenticate and gives no liveness signal. `getSensorProps`
+  reports `supportsDetectInteraction = false` here, so the framework never
+  calls it.
+* `Feature.REQUIRE_DIVERSE_POSES` — "Require a diverse set of poses during
+  **enrollment**." Enrollment-time only; it asks for several head angles so
+  the stored template is more robust, which makes a single flat photo less
+  likely to satisfy every angle, but a short video or a few photos defeat it
+  exactly as easily as a real multi-pose enrollment.
+* `Feature.REQUIRE_ATTENTION` — "Require the user to look at the device during
+  enrollment and authentication." The closest thing to an anti-spoof control
+  AOSP defines, but it is a **gaze** check (is the user looking at the
+  camera), not a liveness check: a printed photo held up facing the camera
+  satisfies "looking at the device" exactly as well as the person it is a
+  photo of.
+
+Both `Feature` values are accessibility-overridable (for limited vision or
+limited mobility) and are surfaced in Settings as the "Require attention" /
+diverse-pose prompts; this HAL answers `getFeatures()` with an empty list and
+fails `setFeature()`, i.e. it declares neither supported. That is a normal,
+already-handled AOSP degradation path, not a bug: Settings'
+`FaceSettingsAttentionPreferenceController` already reverts its toggle
+without error when `setFeature()` fails, which is the expected behaviour for
+any HAL that does not support the feature.
+
+### Could we back `REQUIRE_ATTENTION` with something real from the SDK?
+
+Investigated by disassembling `ARC_FI_DetectFace`'s own implementation (not
+just tracing calls into it, but reading what it writes into the caller's
+`ArcDetectResult*`), to see whether gaze, eye state or any per-face landmark
+data is available to read.
+
+Findings, in order of confidence:
+
+* **The struct layout is more specific than previously documented.** The 64
+  reserved bytes before `face_count` (offset 64, confirmed again here) are
+  written as **up to four 16-byte per-face records** (`face_count` itself caps
+  how many are valid), not an opaque `int64_t[8]`; `core/ArcSdk.h`'s comment
+  undersold what is known here and should say so.
+* **What those 16 bytes hold is not established.** They are copied verbatim
+  from an internal per-face table elsewhere in the SDK's own state (not
+  computed in `DetectFace` itself), which would need tracing several more,
+  deeper internal functions to identify; a face detector's per-face record is
+  conventionally a bounding box, but that is a guess, not a finding.
+* **No gaze or eye-state computation was found.** The function does compute
+  several unnamed floating-point threshold checks (pose angle and
+  brightness/quality gates, by the shape of the comparisons), but they map onto
+  the already-known generic statuses (`0x7008`/`0x700a`/`0x700f`, see the table
+  above), not a separate signal this HAL could read out.
+
+Pushed one step further: searched every function `ARC_FI_DetectFace` reaches
+by a direct call (247 of them) for a write to the specific offset the 16-byte
+per-face record is copied from (`ctx+260`, `+276`, `+292`, `+308`); none of
+them writes there. That table is filled through one of the ~140 indirect
+(register-based) calls in `DetectFace`'s reachable code, which static
+analysis alone cannot resolve, so this is the honest end of what reading the
+binary can establish without executing it.
+
+Conclusion: there is no field in `ArcDetectResult` we can point to with
+confidence as eye or gaze state. Implementing `REQUIRE_ATTENTION` against a
+guessed field would mean shipping a security-adjacent check backed by a
+guess about an undocumented vendor struct, which is worse than not having it:
+a wrong guess could silently pass exactly the inputs the feature exists to
+catch. Until the per-face record's contents are established with real
+evidence, the correct, honest behaviour is the one already implemented:
+report the feature as unsupported and change nothing else.
+
+`face-arcfi-tool dumpdetect` (debug builds; see its usage comment in
+`tools/arcfi_tool.cpp`) hex-dumps the raw 72 bytes of `ArcDetectResult` for
+real frames, through a diagnostic-only `ArcEngine::debugDetectRaw()` that
+Session/the HAL never calls. Comparing dumps of the same person, same pose
+and lighting, with eyes open versus closed is the one way left to settle this
+with evidence instead of more guessing about an undocumented struct; a single
+diff proves nothing (pose and lighting move the same bytes for unrelated
+reasons), so only a difference that repeats across several such pairs, and
+does not appear between two "eyes open" pairs, is worth treating as a real
+candidate.
+
 
 ## Camera backend
 
@@ -273,9 +373,19 @@ inside it, and nothing denies anyone else access to this domain.
 * No neverallow in system/sepolicy covers this domain for these rules (the `gpu_device`
   neverallows name specific app and zygote domains).
 
-To check for new denials after a change, put `permissive hal_face_motorola;` in the ArcSoft file
-temporarily (never commit it), exercise enroll/unlock/remove/reboot, and collect
-`adb logcat -b all -d | grep "avc: .*hal_face_motorola"` plus the same from `dmesg`.
+To check for new denials after a change, put `permissive hal_face_motorola_arcsoft;` in the
+ArcSoft file temporarily (never commit it), exercise enroll/unlock/remove/reboot, and collect
+`adb logcat -b all -d | grep "avc: .*hal_face_motorola_arcsoft"` plus the same from `dmesg`.
+
+A rename like `hal_face_motorola` -> `hal_face_motorola_arcsoft`, or of the service binary
+(`android.hardware.biometrics.face-service.arcsoft.motorola` here), only works end to end if
+every one of these three agrees: the domain name in the `.te` file, the `file_contexts` (or
+equivalent) entry that maps the *exact* installed binary path to that domain's `_exec` type, and
+the service name in the `.rc` file. The first and third are in this directory; the second
+typically lives in the device tree and is not part of this series, so it has to be checked and,
+if it still names the old binary path, updated by hand — a mismatch here does not fail the build,
+it just makes the binary run in the wrong (and much less permissive) domain, which looks exactly
+like the camera/GPU/preview failures this section is about.
 
 ## Bring-up on a device
 
@@ -311,9 +421,13 @@ logic and threading, **not** AOSP integration or the real SDK.
 
 * the exact cause of `0x700c`/`0x700e`/`0x700f`/`0x7012` and of the Detect-side
   `0x700a`/`0x7013`; whether `0x700d` from Extract means "need more" or "accepted"
-* whether `Recognize` enforces liveness; the real match threshold
+* whether `Recognize` enforces liveness beyond what ReplayGuard adds independently of
+  the SDK; the real match threshold
 * the exact feature size/count the SDK returns (buffers in the vendor app were
   10 000 / 40 000 bytes)
+* what the 16-byte per-face record in `ArcDetectResult` holds (see the AOSP/
+  liveness section above); whether a genuine ArcSoft liveness or attention
+  component with its own exported API exists for this device at all
 * the camera path on a real device (see above); sepolicy for the HAL domain and
   `/data/vendor_de/*/facedata`
 * the exact legacy lockout thresholds (the vendor decode was ambiguous; 5/30 s is

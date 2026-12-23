@@ -6,13 +6,31 @@
  * framework involved: it feeds NV21 files to the same ArcEngine the HAL uses.
  *
  *   arcfi_tool info
- *   arcfi_tool detect  <frame.nv21|dir> <w> <h>
- *   arcfi_tool enroll  <dir> <w> <h> [--data DIR] [--max N]
- *   arcfi_tool auth    <frame.nv21|dir> <w> <h> [--data DIR] [--strict]
- *   arcfi_tool clear   [--data DIR]
+ *   arcfi_tool detect     <frame.nv21|dir> <w> <h>
+ *   arcfi_tool enroll     <dir> <w> <h> [--data DIR] [--max N]
+ *   arcfi_tool auth       <frame.nv21|dir> <w> <h> [--data DIR] [--strict]
+ *   arcfi_tool dumpdetect <frame.nv21|dir> <w> <h> [--data DIR]
+ *   arcfi_tool clear      [--data DIR]
  *
  * Every SDK status is printed in decimal and hex: this is how the meaning of
  * the unnamed 0x70xx codes is going to be learnt.
+ *
+ * dumpdetect is for one open question specifically: whether ArcDetectResult's
+ * 64 reserved bytes (core/ArcSdk.h) carry anything about eye state, gaze or
+ * other landmarks for Feature::REQUIRE_ATTENTION. Static analysis of the SDK
+ * could not establish this (see README.md, "What AOSP itself offers for
+ * liveness"); it calls ARC_FI_DetectFace directly (bypassing ArcEngine,
+ * exactly as every other command here does, so this changes nothing about
+ * what the shipped HAL does) and hex-dumps the raw struct so the question can
+ * be answered from real frames instead of more guessing. To use it:
+ *   1. Capture two short, otherwise-matched sets of frames of the SAME person,
+ *      same pose, same lighting: one with eyes open, one with eyes closed.
+ *   2. Run dumpdetect on each set and diff the two outputs.
+ *   3. A byte position that differs the same way across SEVERAL such pairs,
+ *      and does NOT differ between two "eyes open" pairs taken moments apart,
+ *      is a real candidate; anything else (pose, lighting, framing) can move
+ *      the same bytes for unrelated reasons, so one single diff proves nothing
+ *      - vary only eye state, repeat a few times, and send the outputs.
  */
 
 #define LOG_TAG "face-motorola-arcfi-tool"
@@ -91,6 +109,14 @@ const char* enrollName(EnrollState s) {
             return "ERROR";
     }
 }
+void hexDumpDetectResult(const uint8_t* bytes, size_t size) {
+    for (size_t row = 0; row < size; row += 16) {
+        printf("  %02zu:", row);
+        for (size_t i = row; i < row + 16 && i < size; i++) printf(" %02x", bytes[i]);
+        printf("\n");
+    }
+}
+
 const char* authName(AuthVerdict v) {
     switch (v) {
         case AuthVerdict::Match:
@@ -140,7 +166,8 @@ bool parse(int argc, char** argv, Args* a) {
 int usage() {
     fprintf(stderr,
             "usage: arcfi_tool info | detect <f|dir> <w> <h> | enroll <dir> <w> <h> [--data D] "
-            "[--max N]\n       | auth <f|dir> <w> <h> [--data D] [--strict] | clear [--data D]\n");
+            "[--max N]\n       | auth <f|dir> <w> <h> [--data D] [--strict] "
+            "| dumpdetect <f|dir> <w> <h> [--data D]\n       | clear [--data D]\n");
     return 2;
 }
 
@@ -210,6 +237,24 @@ int main(int argc, char** argv) {
                    arc::statusText(r.sdkStatus).c_str(), r.matchFlag, dt);
         }
         printf("matched %d / %d frames\n", match, total);
+        return 0;
+    }
+
+    if (a.cmd == "dumpdetect") {
+        // Uses the already-open engine's real context (debugDetectRaw(), never called
+        // by Session/the HAL): the device's actual tag is in effect, unlike a fresh
+        // standalone SDK instance. See the block comment above main() for how to use
+        // this; the point is settling what the 64 reserved bytes of ArcDetectResult
+        // hold with real frames, not more guessing.
+        for (const auto& f : frames) {
+            Nv21Frame frame;
+            if (!loadFrame(f, a.w, a.h, &frame)) continue;
+            arc::ArcDetectResult result{};
+            int rc = engine.debugDetectRaw(frame, &result);
+            printf("%s  sdk=%s face_count=%d\n", f.c_str(), arc::statusText(rc).c_str(),
+                   result.face_count);
+            hexDumpDetectResult(reinterpret_cast<const uint8_t*>(&result), sizeof(result));
+        }
         return 0;
     }
 

@@ -89,9 +89,25 @@ class ScriptedSource : public FrameSource {
     bool start(Callback cb) override {
         if (!gCameraOk) return false;
         mRun = true;
+        mCounter = 0;  // fresh phase for every start(), not shared with other instances
         mThread = std::thread([this, cb = std::move(cb)] {
             while (mRun) {
+                // A real camera's frames are never bit-identical two calls in a row,
+                // which is exactly what ReplayGuard (core/ReplayGuard.h) is there to tell
+                // apart from a frozen/replayed image; FakeSdk only looks at indices 0 and
+                // 1, so varying the rest does not change what gFaceMarker/gIdentity mean.
+                // Only the Y plane oscillates (and only mildly, so the preview-rendering
+                // test's "gray frame" expectation still holds); chroma stays neutral. The
+                // half-period (3 produced frames) is chosen so it does not evenly divide
+                // the ~8 produced frames between two frames the session actually samples
+                // (kMinFrameIntervalMs), which would otherwise alias to a constant value.
+                // A per-instance counter (not a function-local static, which would be
+                // shared by every ScriptedSource, including ones running concurrently in
+                // other test cases) keeps each attempt's oscillation independent.
                 motoface::Nv21Frame f = fake::makeFrame(gFaceMarker, gIdentity);
+                const uint8_t y = ((mCounter / 3) % 2) ? 108 : 148;
+                for (int i = 2; i < f.width * f.height; i++) f.data[i] = y;
+                mCounter++;
                 cb(std::move(f));
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             }
@@ -106,6 +122,7 @@ class ScriptedSource : public FrameSource {
   private:
     std::atomic<bool> mRun{false};
     std::thread mThread;
+    int mCounter = 0;  // touched only by this instance's own thread
 };
 
 namespace aidl::android::hardware::biometrics::face {

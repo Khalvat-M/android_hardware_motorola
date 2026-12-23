@@ -18,6 +18,7 @@
 
 #include "FrameSource.h"
 #include "PreviewRenderer.h"
+#include "core/ReplayGuard.h"
 
 namespace aidl::android::hardware::biometrics::face {
 
@@ -397,11 +398,13 @@ ndk::ScopedAStatus Session::authenticate(int64_t /*operationId*/,
 void Session::runAuthenticate(Operation& op) {
     motoface::ArcEngine& engine = *mShared->engine;
     motoface::AuthAttempt attempt(nowMs());
+    motoface::ReplayGuard replayGuard;
     int64_t lastProcessed = 0;
 
     while (!op.cancelled()) {
         motoface::AuthAttempt::Action action = attempt.onTick(nowMs());
         motoface::AuthResult result;
+        bool changed = false;
         if (action == motoface::AuthAttempt::Action::Continue) {
             motoface::Nv21Frame frame;
             if (!op.waitFrame(&frame, std::chrono::milliseconds(100))) continue;
@@ -415,8 +418,12 @@ void Session::runAuthenticate(Operation& op) {
                 AuthenticationFrame f;
                 f.data.acquiredInfo = AcquiredInfo::NOT_DETECTED;
                 op.cb().onAuthenticationFrame(f);
+            } else {
+                // NoFace carries no useful picture (see ReplayGuard.h); only feed
+                // frames the matcher actually looked at.
+                changed = replayGuard.feed(frame);
             }
-            action = attempt.onResult(result, nowMs());
+            action = attempt.onResult(result, changed, nowMs());
         }
 
         switch (action) {

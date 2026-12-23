@@ -70,6 +70,7 @@ cc_library_static {
         "core/Nv21.cpp",
         "core/Policy.cpp",
         "core/Preview.cpp",
+        "core/ReplayGuard.cpp",
         "core/TemplateStore.cpp",
     ],
     export_include_dirs: ["."],

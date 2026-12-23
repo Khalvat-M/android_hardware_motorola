@@ -133,6 +133,22 @@ class AuthAttempt {
     struct Policy {
         int noMatchFramesToReject = 3;  // consecutive recognised-but-wrong frames
         int64_t timeoutMs = 5000;
+        // A frozen/replayed single frame must not be enough to unlock: at least
+        // minMatchFrames matched frames are required, and ReplayGuard must have seen
+        // the input change at least once across them (see core/ReplayGuard.h for
+        // exactly what that does and does not defend against). Neither requirement
+        // by itself fails the attempt or counts against lockout: a face that keeps
+        // matching but never clears them only times out at the deadline (Timeout),
+        // same as never finding a face, and is not held against the user. Only a
+        // face the SDK actively says is WRONG (NoMatch) can make the attempt fail
+        // (Reject); mWrongFaceSeen below is deliberately not set by Match, and is
+        // deliberately cleared again by one, for this reason: it tracks the MOST
+        // RECENT evidence, not "ever during this attempt". A single transient
+        // misrecognition (motion blur, a bad frame) must not by itself doom an
+        // otherwise genuine attempt to Reject merely because it later times out;
+        // a face that keeps being flagged wrong, 3 frames in a row, is rejected
+        // immediately below and never waits for the timeout at all.
+        int minMatchFrames = 2;
     };
     enum class Action {
         Continue,
@@ -144,12 +160,20 @@ class AuthAttempt {
     AuthAttempt(int64_t startMs, Policy policy) : mStartMs(startMs), mPolicy(policy) {}
     explicit AuthAttempt(int64_t startMs) : AuthAttempt(startMs, Policy{}) {}
 
-    Action onResult(const AuthResult& result, int64_t nowMs) {
+    // `changed` is ReplayGuard::feed()'s running answer for this attempt (false
+    // until some change from the previous frame has been seen); ignored for
+    // verdicts other than Match. See the Policy comment above.
+    Action onResult(const AuthResult& result, bool changed, int64_t nowMs) {
         switch (result.verdict) {
             case AuthVerdict::Match:
-                return Action::Succeed;
+                mNoMatchRun = 0;
+                mWrongFaceSeen = false;  // the most recent evidence is no longer "wrong face"
+                mMatchFrames++;
+                if (mMatchFrames >= mPolicy.minMatchFrames && changed) return Action::Succeed;
+                break;  // matched but not yet confirmed: neither a success nor a failure
             case AuthVerdict::NoMatch:
-                mFaceSeen = true;
+                mWrongFaceSeen = true;
+                mMatchFrames = 0;
                 if (++mNoMatchRun >= mPolicy.noMatchFramesToReject) return Action::Reject;
                 break;
             case AuthVerdict::NoFace:
@@ -161,14 +185,15 @@ class AuthAttempt {
 
     Action onTick(int64_t nowMs) const {
         if (nowMs - mStartMs < mPolicy.timeoutMs) return Action::Continue;
-        return mFaceSeen ? Action::Reject : Action::Timeout;
+        return mWrongFaceSeen ? Action::Reject : Action::Timeout;
     }
 
   private:
     int64_t mStartMs;
     Policy mPolicy;
     int mNoMatchRun = 0;
-    bool mFaceSeen = false;
+    int mMatchFrames = 0;
+    bool mWrongFaceSeen = false;  // the MOST RECENT verdict was NoMatch (see onResult)
 };
 
 }  // namespace motoface

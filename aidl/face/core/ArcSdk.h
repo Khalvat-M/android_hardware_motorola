@@ -34,9 +34,19 @@ struct ArcImage {
 };
 static_assert(sizeof(ArcImage) == 64);
 
-// 72 bytes. face_count (offset 64) is the field the vendor bridge tests.
+// 72 bytes. face_count (offset 64) is the field the vendor bridge tests, and the
+// only field with a confirmed meaning. ARC_FI_DetectFace's own implementation
+// (not just its callers) was disassembled to look for gaze/eye-state data for
+// Feature::REQUIRE_ATTENTION (see the AOSP section of README.md): it writes up
+// to face_count 16-byte per-face records into the first 64 bytes, copied
+// verbatim from an internal table elsewhere in the SDK's own state, so
+// `face_status` is kept as an opaque byte array rather than named sub-fields;
+// what those 16 bytes hold (a bounding box is the obvious guess for a face
+// detector, but it is only a guess) was not established with enough confidence
+// to type it, and no eye or gaze computation was found anywhere in that
+// function.
 struct ArcDetectResult {
-    int64_t face_status[8];
+    uint8_t face_status[64];  // up to 4 per-face records, 16 bytes each; see above
     int32_t face_count;
     int32_t reserved;
 };

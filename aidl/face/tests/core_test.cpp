@@ -21,6 +21,7 @@
 #include "../core/BufferPool.h"
 #include "../core/Nv21.h"
 #include "../core/Policy.h"
+#include "../core/ReplayGuard.h"
 #include "../core/Preview.h"
 #include "../core/TemplateStore.h"
 #include "FakeSdk.h"
@@ -45,6 +46,26 @@ std::string join(const std::vector<std::string>& v) {
     std::string s;
     for (auto& x : v) s += (s.empty() ? "" : ",") + x;
     return s;
+}
+
+void testDebugDetectRaw() {
+    Rig r;
+    CHECK(r.engine->open("tagtagtag", {}));
+    Nv21Frame face = makeFrame(1, 5), none = makeFrame(0, 5);
+
+    ArcDetectResult out{};
+    CHECK(r.engine->debugDetectRaw(face, &out) == kOk);
+    CHECK(out.face_count == 1);
+    CHECK(r.engine->debugDetectRaw(none, &out) == kOk);
+    CHECK(out.face_count == 0);
+
+    // never touched by Session/the HAL; closing the engine must not crash it
+    CHECK(r.engine->debugDetectRaw(face, nullptr) == kInvalidHandleOrParam);
+    Nv21Frame bad;
+    CHECK(r.engine->debugDetectRaw(bad, &out) == kInvalidHandleOrParam);
+
+    Rig closed;
+    CHECK(closed.engine->debugDetectRaw(face, &out) == kInvalidHandleOrParam);
 }
 
 void testOpenOrder() {
@@ -516,16 +537,60 @@ void testAuthAttempt() {
         return r;
     };
     using A = AuthAttempt::Action;
-    {
+    {   // a single matched frame is not enough: minMatchFrames defaults to 2, and a
+        // change from the previous frame (ReplayGuard) must be seen
         AuthAttempt a(0);
-        CHECK(a.onResult(res(AuthVerdict::NoFace), 100) == A::Continue);
-        CHECK(a.onResult(res(AuthVerdict::Match), 200) == A::Succeed);
+        CHECK(a.onResult(res(AuthVerdict::NoFace), false, 100) == A::Continue);
+        CHECK(a.onResult(res(AuthVerdict::Match), false, 200) == A::Continue);
+        CHECK(a.onResult(res(AuthVerdict::Match), false, 300) == A::Continue);  // still frozen
+        CHECK(a.onResult(res(AuthVerdict::Match), true, 400) == A::Succeed);
+    }
+    {   // a NoMatch in between resets the match streak, so two more are needed after it
+        AuthAttempt a(0);
+        CHECK(a.onResult(res(AuthVerdict::Match), true, 100) == A::Continue);
+        CHECK(a.onResult(res(AuthVerdict::NoMatch), true, 200) == A::Continue);
+        CHECK(a.onResult(res(AuthVerdict::Match), true, 300) == A::Continue);
+        CHECK(a.onResult(res(AuthVerdict::Match), true, 400) == A::Succeed);
+    }
+    {   // a face that keeps matching but never clears the freeze check only times
+        // out at the deadline; it is NOT treated as a failed attempt (no lockout
+        // contribution), unlike a face the SDK actively says is wrong (NoMatch)
+        AuthAttempt a(0);
+        CHECK(a.onResult(res(AuthVerdict::Match), false, 100) == A::Continue);
+        CHECK(a.onResult(res(AuthVerdict::Match), false, 4999) == A::Continue);
+        CHECK(a.onResult(res(AuthVerdict::Match), false, 5000) == A::Timeout);
+    }
+    {   // an isolated NoMatch (one bad frame) must not by itself doom the attempt:
+        // once a Match follows, the most recent evidence is no longer "wrong face",
+        // so a later timeout is Timeout, not Reject, even though changed never
+        // became true. This is the scenario a false lockout would come from if
+        // mWrongFaceSeen only ever latched and never cleared.
+        AuthAttempt a(0);
+        CHECK(a.onResult(res(AuthVerdict::NoMatch), false, 100) == A::Continue);
+        CHECK(a.onResult(res(AuthVerdict::Match), false, 200) == A::Continue);
+        CHECK(a.onResult(res(AuthVerdict::Match), false, 5000) == A::Timeout);
+    }
+    {   // ... but that is not a way to "launder" a clearly wrong face: three
+        // NoMatch frames in a row still Reject immediately, before any timeout,
+        // whatever Match verdicts came earlier in the same attempt.
+        AuthAttempt a(0);
+        CHECK(a.onResult(res(AuthVerdict::Match), false, 100) == A::Continue);
+        CHECK(a.onResult(res(AuthVerdict::NoMatch), false, 200) == A::Continue);
+        CHECK(a.onResult(res(AuthVerdict::NoMatch), false, 300) == A::Continue);
+        CHECK(a.onResult(res(AuthVerdict::NoMatch), false, 400) == A::Reject);
+    }
+    {   // a NoMatch immediately before the deadline still Rejects at timeout,
+        // the ordinary (non-ReplayGuard-related) case the flag exists for
+        AuthAttempt a(0);
+        CHECK(a.onResult(res(AuthVerdict::Match), false, 100) == A::Continue);
+        CHECK(a.onResult(res(AuthVerdict::NoMatch), false, 4999) == A::Continue);
+        CHECK(a.onResult(res(AuthVerdict::NoFace), false, 5000) == A::Reject);
     }
     {
         AuthAttempt a(0);
-        CHECK(a.onResult(res(AuthVerdict::NoMatch), 100) == A::Continue);
-        CHECK(a.onResult(res(AuthVerdict::NoMatch), 200) == A::Continue);
-        CHECK(a.onResult(res(AuthVerdict::NoMatch), 300) == A::Reject);
+        CHECK(a.onResult(res(AuthVerdict::NoMatch), false, 100) == A::Continue);
+        CHECK(a.onResult(res(AuthVerdict::NoMatch), false, 200) == A::Continue);
+        CHECK(a.onResult(res(AuthVerdict::NoMatch), false, 300) == A::Reject);
     }
     {
         AuthAttempt a(0);
@@ -534,14 +599,43 @@ void testAuthAttempt() {
     }
     {
         AuthAttempt a(0);
-        a.onResult(res(AuthVerdict::NoMatch), 100);
-        CHECK(a.onResult(res(AuthVerdict::NoFace), 5000) == A::Reject);  // saw a wrong face
+        a.onResult(res(AuthVerdict::NoMatch), false, 100);
+        CHECK(a.onResult(res(AuthVerdict::NoFace), false, 5000) == A::Reject);  // saw a wrong face
     }
+    {   // a custom policy can relax the frame count (the change requirement still
+        // applies: it is independent of minMatchFrames)
+        AuthAttempt::Policy policy;
+        policy.minMatchFrames = 1;
+        AuthAttempt a(0, policy);
+        CHECK(a.onResult(res(AuthVerdict::Match), false, 100) == A::Continue);
+        CHECK(a.onResult(res(AuthVerdict::Match), true, 200) == A::Succeed);
+    }
+}
+
+void testReplayGuard() {
+    ReplayGuard guard;
+    auto flat = [](uint8_t y, int w = 64, int h = 48) {
+        Nv21Frame f;
+        f.width = w;
+        f.height = h;
+        f.data.assign(static_cast<size_t>(w) * h * 3 / 2, y);
+        return f;
+    };
+    CHECK(!guard.feed(flat(100)));          // nothing to compare against yet
+    CHECK(!guard.feed(flat(100)));          // identical frame: still frozen
+    CHECK(!guard.feed(flat(104)));          // small (noise-sized) change: still frozen
+    CHECK(guard.feed(flat(180)));           // a real change
+    CHECK(guard.feed(flat(100)));           // once seen, stays true for the rest of the attempt
+    guard.reset();
+    CHECK(!guard.feed(flat(100)));          // reset forgets the previous frame and the verdict
+    Nv21Frame bad;
+    CHECK(!guard.feed(bad));                // an invalid frame cannot show a change
 }
 
 }  // namespace
 
 int main() {
+    testDebugDetectRaw();
     testOpenOrder();
     testEnrollment();
     testEnrollSdkStatuses();
@@ -551,6 +645,7 @@ int main() {
     testLockout();
     testChallenge();
     testAuthAttempt();
+    testReplayGuard();
     testBufferPool();
     testPreview();
     if (gFailures == 0)
