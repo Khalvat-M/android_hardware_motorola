@@ -43,11 +43,33 @@
 #include <aidl/android/hardware/common/fmq/SynchronizedReadWrite.h>
 #include <aidlcommonsupport/NativeHandle.h>
 #include <android/binder_manager.h>
+#include <android/hardware/camera/common/1.0/types.h>
+#include <android/hardware/camera/device/3.2/ICameraDevice.h>
+#include <android/hardware/camera/device/3.2/ICameraDeviceCallback.h>
+#include <android/hardware/camera/device/3.2/ICameraDeviceSession.h>
+#include <android/hardware/camera/device/3.2/types.h>
+#include <android/hardware/camera/device/3.3/ICameraDeviceSession.h>
+#include <android/hardware/camera/device/3.3/types.h>
+#include <android/hardware/camera/device/3.4/ICameraDeviceCallback.h>
+#include <android/hardware/camera/device/3.4/ICameraDeviceSession.h>
+#include <android/hardware/camera/device/3.4/types.h>
+#include <android/hardware/camera/device/3.5/ICameraDeviceCallback.h>
+#include <android/hardware/camera/device/3.5/ICameraDeviceSession.h>
+#include <android/hardware/camera/device/3.5/types.h>
+#include <android/hardware/camera/provider/2.4/ICameraProvider.h>
+#include <android/hardware/graphics/common/1.0/types.h>
 #include <android/hardware_buffer.h>
+#include <android/hidl/manager/1.2/IServiceManager.h>
+#include <cutils/native_handle.h>
 #include <fmq/AidlMessageQueue.h>
+#include <fmq/MessageQueue.h>
+#include <hidl/HidlSupport.h>
+#include <hidl/ServiceManagement.h>
+#include <hidl/Status.h>
 #include <poll.h>
 #include <system/camera_metadata.h>
 #include <system/camera_vendor_tags.h>
+#include <utils/StrongPointer.h>
 #include <vndk/hardware_buffer.h>  // AHardwareBuffer_getNativeHandle (VNDK-only)
 
 #include <algorithm>
@@ -100,6 +122,16 @@ using cam::device::StreamRotation;
 using cam::device::StreamType;
 using cam::provider::ICameraProvider;
 using ResultMQ = ::android::AidlMessageQueue<int8_t, SynchronizedReadWrite>;
+
+namespace hidl_cam = ::android::hardware::camera;
+namespace hidl_common = ::android::hardware::camera::common::V1_0;
+namespace hidl_dev32 = ::android::hardware::camera::device::V3_2;
+namespace hidl_dev33 = ::android::hardware::camera::device::V3_3;
+namespace hidl_dev34 = ::android::hardware::camera::device::V3_4;
+namespace hidl_dev35 = ::android::hardware::camera::device::V3_5;
+namespace hidl_gfx = ::android::hardware::graphics::common::V1_0;
+namespace hidl_provider = ::android::hardware::camera::provider::V2_4;
+using HidlStatus = hidl_common::Status;
 
 // What the vendor app asked for; camera1-characteristics.bin lists 640x480
 // YUV_420_888 as a supported output (16.6 ms min frame duration, no stall).
@@ -280,6 +312,148 @@ bool waitFence(const NativeHandle& fence) {
     } while (rc < 0 && errno == EINTR);
     return rc > 0;  // a signalled sync fence is readable
 }
+
+// --- HIDL metadata helpers (same rules as above, HIDL types) ---------------------
+
+bool alignMetadata(const hidl_dev32::CameraMetadata& md, AlignedMetadata* out) {
+    const size_t size = md.size();
+    if (size < kMinMetadataBytes) return false;
+    out->storage.assign((size + 7) / 8, 0);
+    memcpy(out->storage.data(), md.data(), size);
+    return validate_camera_metadata_structure(out->get(), &size) == kMetadataOk;
+}
+
+bool withFaceUnlockTag(const hidl_dev32::CameraMetadata* base, uint32_t tag,
+                       hidl_dev32::CameraMetadata* out) {
+    AlignedMetadata src;
+    const bool haveBase = base != nullptr && alignMetadata(*base, &src);
+    const size_t entries = (haveBase ? get_camera_metadata_entry_count(src.get()) : 0) + 1;
+    const size_t data = (haveBase ? get_camera_metadata_data_count(src.get()) : 0) + 16;
+
+    camera_metadata_t* dst = allocate_camera_metadata(entries, data);
+    if (dst == nullptr) return false;
+    if (haveBase && append_camera_metadata(dst, src.get()) != kMetadataOk) {
+        free_camera_metadata(dst);
+        return false;
+    }
+
+    const uint8_t one = 1;
+    camera_metadata_entry_t existing;
+    int rc;
+    if (find_camera_metadata_entry(dst, tag, &existing) == kMetadataOk) {
+        rc = update_camera_metadata_entry(dst, existing.index, &one, 1, nullptr);
+    } else {
+        rc = add_camera_metadata_entry(dst, tag, &one, 1);
+    }
+    if (rc != kMetadataOk) {
+        LOG(ERROR) << "Cannot set the face unlock vendor tag " << std::hex << tag << ": " << rc;
+        free_camera_metadata(dst);
+        return false;
+    }
+    const size_t size = get_camera_metadata_size(dst);
+    const int8_t* p = reinterpret_cast<const int8_t*>(dst);
+    std::vector<uint8_t> bytes(p, p + size);
+    free_camera_metadata(dst);
+    *out = bytes;
+    return true;
+}
+
+bool sessionParamsFromTemplate(const hidl_dev32::CameraMetadata& tmpl, uint32_t tag,
+                               hidl_dev32::CameraMetadata* out) {
+    AlignedMetadata src;
+    if (!alignMetadata(tmpl, &src)) return false;
+    camera_metadata_t* dst = clone_camera_metadata(src.get());
+    if (dst == nullptr) return false;
+    while (get_camera_metadata_entry_count(dst) > 0) {
+        if (delete_camera_metadata_entry(dst, 0) != kMetadataOk) {
+            free_camera_metadata(dst);
+            return false;
+        }
+    }
+    const uint8_t one = 1;
+    if (add_camera_metadata_entry(dst, tag, &one, 1) != kMetadataOk) {
+        LOG(ERROR) << "Cannot set the face unlock tag in the session parameters";
+        free_camera_metadata(dst);
+        return false;
+    }
+    const size_t size = get_camera_metadata_size(dst);
+    const int8_t* p = reinterpret_cast<const int8_t*>(dst);
+    std::vector<uint8_t> bytes(p, p + size);
+    free_camera_metadata(dst);
+    *out = bytes;
+    return true;
+}
+
+const char* errorName(hidl_dev32::ErrorCode c) {
+    switch (c) {
+        case hidl_dev32::ErrorCode::ERROR_DEVICE:
+            return "ERROR_DEVICE";
+        case hidl_dev32::ErrorCode::ERROR_REQUEST:
+            return "ERROR_REQUEST";
+        case hidl_dev32::ErrorCode::ERROR_RESULT:
+            return "ERROR_RESULT";
+        case hidl_dev32::ErrorCode::ERROR_BUFFER:
+            return "ERROR_BUFFER";
+        default:
+            return "ERROR_?";
+    }
+}
+
+bool waitFence(const ::android::hardware::hidl_handle& fence) {
+    const native_handle_t* h = fence.getNativeHandle();
+    if (h == nullptr || h->numFds <= 0) return true;
+    const int fd = h->data[0];
+    if (fd < 0) return true;
+    pollfd p{fd, POLLIN, 0};
+    int rc;
+    do {
+        rc = poll(&p, 1, kFenceTimeoutMs);
+    } while (rc < 0 && errno == EINTR);
+    return rc > 0;
+}
+
+// The camera selection rules both backends share: front camera offering
+// YUV_420_888 at the requested size, plus the buffer management version and
+// sensor orientation.
+struct CameraInfo {
+    bool valid = false;
+    bool front = false;
+    bool ok640 = false;
+    int bufMgmt = -1;
+    int orientation = 0;
+};
+
+CameraInfo inspectCamera(const AlignedMetadata& aligned, int w, int h) {
+    CameraInfo info;
+    camera_metadata_ro_entry_t facing;
+    if (find_camera_metadata_ro_entry(aligned.get(), ANDROID_LENS_FACING, &facing) != 0 ||
+        facing.count < 1) {
+        return info;
+    }
+    info.valid = true;
+    info.front = facing.data.u8[0] == ANDROID_LENS_FACING_FRONT;
+    info.ok640 = supportsStream(aligned, kYuv420888, w, h);
+    camera_metadata_ro_entry_t bm;
+    if (find_camera_metadata_ro_entry(aligned.get(),
+                                      ANDROID_INFO_SUPPORTED_BUFFER_MANAGEMENT_VERSION, &bm) == 0 &&
+        bm.count == 1) {
+        info.bufMgmt = bm.data.u8[0];
+    }
+    camera_metadata_ro_entry_t so;
+    if (find_camera_metadata_ro_entry(aligned.get(), ANDROID_SENSOR_ORIENTATION, &so) == 0 &&
+        so.count == 1) {
+        info.orientation = so.data.i32[0];
+    }
+    return info;
+}
+
+struct HalStreamInfo {
+    int32_t id = -1;
+    int32_t overrideFormat = 0;
+    uint64_t producerUsage = 0;
+    uint64_t consumerUsage = 0;
+    uint32_t maxBuffers = 0;
+};
 
 struct Collector {
     std::vector<std::string> instances;
@@ -469,35 +643,19 @@ bool ProviderFrameSource::selectCamera() {
             LOG(WARNING) << "No usable characteristics for " << name;
             continue;
         }
-        camera_metadata_ro_entry_t facing;
-        if (find_camera_metadata_ro_entry(aligned.get(), ANDROID_LENS_FACING, &facing) != 0 ||
-            facing.count < 1) {
-            continue;
-        }
-        const bool front = facing.data.u8[0] == ANDROID_LENS_FACING_FRONT;
-        const bool ok640 = supportsStream(aligned, kYuv420888, mWidth, mHeight);
-        LOG(INFO) << "Camera " << name << " front=" << front << " yuv640x480=" << ok640;
-        if (!front || !ok640) continue;
+        const CameraInfo info = inspectCamera(aligned, mWidth, mHeight);
+        if (!info.valid) continue;
+        LOG(INFO) << "Camera " << name << " front=" << info.front << " yuv640x480=" << info.ok640;
+        if (!info.front || !info.ok640) continue;
 
         // How buffers are owned for this camera. The AIDL contract: AIDL_DEVICE means
         // every output stream is HAL managed (HalStream.enableHalBufferManager is then
         // ignored), SESSION_CONFIGURABLE decides per stream, absent means the client.
-        int bufMgmt = -1;
-        camera_metadata_ro_entry_t bm;
-        if (find_camera_metadata_ro_entry(
-                    aligned.get(), ANDROID_INFO_SUPPORTED_BUFFER_MANAGEMENT_VERSION, &bm) == 0 &&
-            bm.count == 1) {
-            bufMgmt = bm.data.u8[0];
-        }
+        const int bufMgmt = info.bufMgmt;
         LOG(INFO) << "Camera " << name << " buffer management version=" << bufMgmt;
         // SENSOR_ORIENTATION: clockwise rotation that makes the frame upright on a
         // device in its natural orientation. Only the preview needs it.
-        int orientation = 0;
-        camera_metadata_ro_entry_t so;
-        if (find_camera_metadata_ro_entry(aligned.get(), ANDROID_SENSOR_ORIENTATION, &so) == 0 &&
-            so.count == 1) {
-            orientation = so.data.i32[0];
-        }
+        const int orientation = info.orientation;
         if (firstFront == nullptr) {
             firstFront = dev;
             firstFrontName = name;
@@ -1010,8 +1168,900 @@ void ProviderFrameSource::stop() {
     mSettingsSent = false;
 }
 
+// --- HIDL camera provider backend ------------------------------------------------
+//
+// Android 14 vendor devices (dubai and the other sm7325 phones) ship the HIDL
+// camera provider (provider@2.4, device@3.5) instead of the AIDL one. The
+// contract is the same three objects, with HIDL types and a callback that also
+// carries the 3.5 HAL buffer manager calls.
+
+class HidlProviderFrameSource : public FrameSource {
+  public:
+    ~HidlProviderFrameSource() override { stop(); }
+
+    bool start(Callback callback) override;
+    void stop() override;
+
+  private:
+    class DeviceCallback;
+    friend class DeviceCallback;
+
+    bool connectProvider();
+    bool selectCamera();
+    bool resolveVendorTag();
+    bool openAndConfigure();
+    bool configureStreams(const hidl_dev34::Stream& stream,
+                          const hidl_dev32::CameraMetadata& sessionParams, HalStreamInfo* out);
+    bool allocateBuffers(const HalStreamInfo& hs);
+    void submitLoop();
+    void onResult(const hidl_dev32::CaptureResult& result);
+    void giveUp();
+    bool isRunning() {
+        std::lock_guard lock(mMutex);
+        return mRunning;
+    }
+    void deliver(int slot, const ::android::hardware::hidl_handle& fence);
+    void releaseSlot(int slot);
+    void completeFrame(uint32_t frame);
+    hidl_dev35::BufferRequestStatus handleBufferRequests(
+            const ::android::hardware::hidl_vec<hidl_dev35::BufferRequest>& reqs,
+            ::android::hardware::hidl_vec<hidl_dev35::StreamBufferRet>* rets);
+    void handleReturnedBuffers(
+            const ::android::hardware::hidl_vec<hidl_dev32::StreamBuffer>& buffers);
+
+    Callback mConsumer;
+    ::android::sp<hidl_provider::ICameraProvider> mProvider;
+    ::android::sp<hidl_dev32::ICameraDevice> mDevice;
+    ::android::sp<hidl_dev32::ICameraDeviceSession> mSession32;
+    ::android::sp<hidl_dev33::ICameraDeviceSession> mSession33;
+    ::android::sp<hidl_dev34::ICameraDeviceSession> mSession34;
+    ::android::sp<hidl_dev35::ICameraDeviceSession> mSession35;
+    ::android::sp<DeviceCallback> mDeviceCallback;
+    using HidlResultMQ =
+            ::android::hardware::MessageQueue<uint8_t, ::android::hardware::kSynchronizedReadWrite>;
+    std::unique_ptr<HidlResultMQ> mResultQueue;
+    hidl_dev32::CameraMetadata mSettings;
+
+    int mWidth = kDefaultWidth;
+    int mHeight = kDefaultHeight;
+    bool mUseVendorTag = true;
+    int mBufMgmtVersion = -1;
+    bool mHalBufferManager = false;
+    int mMaxBuffers = 0;
+    int mSensorOrientation = 0;
+    std::atomic<int> mConsecutiveErrors{0};
+    std::atomic<bool> mGaveUp{false};
+    std::atomic<int64_t> mDelivered{0};
+    std::map<uint32_t, int> mFrameSlots;  // frame number -> slot; guarded by mMutex
+
+    std::mutex mMutex;
+    std::condition_variable mCv;
+    std::vector<AHardwareBuffer*> mBuffers;  // by slot; immutable while running
+    motoface::BufferPool mPool;              // guarded by mMutex
+    int mInflight = 0;
+    bool mRunning = false;
+    bool mStarted = false;
+    bool mSettingsSent = false;
+    uint32_t mFrameNumber = 0;
+    std::thread mSubmitter;
+};
+
+class HidlProviderFrameSource::DeviceCallback : public hidl_dev35::ICameraDeviceCallback {
+  public:
+    explicit DeviceCallback(HidlProviderFrameSource* owner) : mOwner(owner) {}
+
+    // Waits for any callback in flight, so the owner may be destroyed afterwards.
+    void detach() {
+        std::unique_lock lock(mMutex);
+        mOwner = nullptr;
+    }
+
+    ::android::hardware::Return<void> notify(
+            const ::android::hardware::hidl_vec<hidl_dev32::NotifyMsg>& msgs) override {
+        std::shared_lock lock(mMutex);
+        for (const hidl_dev32::NotifyMsg& m : msgs) {
+            if (m.type == hidl_dev32::MsgType::ERROR) {
+                const hidl_dev32::ErrorMsg& e = m.msg.error;
+                const bool stopping = mOwner != nullptr && !mOwner->isRunning();
+                if (stopping) {
+                    LOG(INFO) << "Camera " << errorName(e.errorCode) << " frame " << e.frameNumber
+                              << " (while stopping)";
+                } else {
+                    LOG(ERROR) << "Camera " << errorName(e.errorCode) << " ("
+                               << static_cast<int>(e.errorCode) << ") frame " << e.frameNumber
+                               << " stream " << e.errorStreamId;
+                }
+                if (e.errorCode == hidl_dev32::ErrorCode::ERROR_DEVICE && mOwner != nullptr) {
+                    mOwner->giveUp();
+                }
+            }
+        }
+        return ::android::hardware::Void();
+    }
+
+    ::android::hardware::Return<void> processCaptureResult(
+            const ::android::hardware::hidl_vec<hidl_dev32::CaptureResult>& results) override {
+        std::shared_lock lock(mMutex);
+        if (mOwner == nullptr) return ::android::hardware::Void();
+        for (const hidl_dev32::CaptureResult& r : results) mOwner->onResult(r);
+        return ::android::hardware::Void();
+    }
+
+    ::android::hardware::Return<void> processCaptureResult_3_4(
+            const ::android::hardware::hidl_vec<hidl_dev34::CaptureResult>& results) override {
+        std::shared_lock lock(mMutex);
+        if (mOwner == nullptr) return ::android::hardware::Void();
+        for (const hidl_dev34::CaptureResult& r : results) mOwner->onResult(r.v3_2);
+        return ::android::hardware::Void();
+    }
+
+    ::android::hardware::Return<void> requestStreamBuffers(
+            const ::android::hardware::hidl_vec<hidl_dev35::BufferRequest>& reqs,
+            requestStreamBuffers_cb _hidl_cb) override {
+        std::shared_lock lock(mMutex);
+        ::android::hardware::hidl_vec<hidl_dev35::StreamBufferRet> rets;
+        hidl_dev35::BufferRequestStatus status = hidl_dev35::BufferRequestStatus::FAILED_UNKNOWN;
+        if (mOwner != nullptr) status = mOwner->handleBufferRequests(reqs, &rets);
+        _hidl_cb(status, rets);
+        return ::android::hardware::Void();
+    }
+
+    ::android::hardware::Return<void> returnStreamBuffers(
+            const ::android::hardware::hidl_vec<hidl_dev32::StreamBuffer>& buffers) override {
+        std::shared_lock lock(mMutex);
+        if (mOwner != nullptr) mOwner->handleReturnedBuffers(buffers);
+        return ::android::hardware::Void();
+    }
+
+  private:
+    std::shared_mutex mMutex;
+    HidlProviderFrameSource* mOwner;
+};
+
+bool HidlProviderFrameSource::connectProvider() {
+    std::string name = debugString("vendor.face.motorola.camera_provider", "");
+    if (name.empty()) {
+        ::android::hardware::hidl_vec<::android::hardware::hidl_string> instances;
+        auto sm = ::android::hardware::defaultServiceManager1_2();
+        if (sm != nullptr) {
+            sm->listManifestByInterface(
+                    hidl_provider::ICameraProvider::descriptor,
+                    [&instances](
+                            const ::android::hardware::hidl_vec<::android::hardware::hidl_string>&
+                                    list) { instances = list; });
+        }
+        for (const auto& inst : instances) {
+            const std::string s(inst.c_str());
+            // "external/N" serves USB cameras; the built-in camera is the one we want.
+            if (s.rfind("external", 0) == 0) continue;
+            auto provider = hidl_provider::ICameraProvider::tryGetService(s);
+            if (provider == nullptr) continue;
+            mProvider = provider;
+            LOG(INFO) << "HIDL camera provider " << hidl_provider::ICameraProvider::descriptor
+                      << "/" << s;
+            return true;
+        }
+        LOG(ERROR) << "No HIDL camera provider instance is declared and running";
+        return false;
+    }
+    const std::string prefix = std::string(hidl_provider::ICameraProvider::descriptor) + "/";
+    if (name.rfind(prefix, 0) == 0) name = name.substr(prefix.size());
+    mProvider = hidl_provider::ICameraProvider::tryGetService(name);
+    if (mProvider == nullptr) {
+        LOG(ERROR) << "HIDL camera provider " << name << " is not running";
+        return false;
+    }
+    LOG(INFO) << "HIDL camera provider " << name;
+    return true;
+}
+
+bool HidlProviderFrameSource::selectCamera() {
+    ::android::hardware::hidl_vec<::android::hardware::hidl_string> names;
+    HidlStatus st = HidlStatus::INTERNAL_ERROR;
+    auto r = mProvider->getCameraIdList(
+            [&st, &names](
+                    HidlStatus s,
+                    const ::android::hardware::hidl_vec<::android::hardware::hidl_string>& list) {
+                st = s;
+                names = list;
+            });
+    if (!r.isOk() || st != HidlStatus::OK || names.size() == 0) {
+        LOG(ERROR) << "HIDL getCameraIdList failed";
+        return false;
+    }
+
+    const std::string preferred = debugString("vendor.face.motorola.camera_id", "1");
+    std::string chosenName, firstFrontName;
+    ::android::sp<hidl_dev32::ICameraDevice> chosen, firstFront;
+    int chosenBufMgmt = -1, firstFrontBufMgmt = -1;
+    int chosenOrientation = 0, firstFrontOrientation = 0;
+    for (const auto& hname : names) {
+        const std::string name(hname.c_str());
+        ::android::sp<hidl_dev32::ICameraDevice> dev;
+        HidlStatus ds = HidlStatus::INTERNAL_ERROR;
+        auto dr = mProvider->getCameraDeviceInterface_V3_x(
+                hname,
+                [&ds, &dev](HidlStatus s, const ::android::sp<hidl_dev32::ICameraDevice>& d) {
+                    ds = s;
+                    dev = d;
+                });
+        if (!dr.isOk() || ds != HidlStatus::OK || dev == nullptr) {
+            LOG(WARNING) << "No HIDL device interface for " << name;
+            continue;
+        }
+        hidl_dev32::CameraMetadata ch;
+        HidlStatus cs = HidlStatus::INTERNAL_ERROR;
+        auto cr = dev->getCameraCharacteristics(
+                [&cs, &ch](HidlStatus s, const hidl_dev32::CameraMetadata& md) {
+                    cs = s;
+                    ch = md;
+                });
+        AlignedMetadata aligned;
+        if (!cr.isOk() || cs != HidlStatus::OK || !alignMetadata(ch, &aligned)) {
+            LOG(WARNING) << "No usable HIDL characteristics for " << name;
+            continue;
+        }
+        const CameraInfo info = inspectCamera(aligned, mWidth, mHeight);
+        if (!info.valid) continue;
+        LOG(INFO) << "Camera " << name << " front=" << info.front << " yuv640x480=" << info.ok640;
+        if (!info.front || !info.ok640) continue;
+        LOG(INFO) << "Camera " << name << " buffer management version=" << info.bufMgmt;
+        if (firstFront == nullptr) {
+            firstFront = dev;
+            firstFrontName = name;
+            firstFrontBufMgmt = info.bufMgmt;
+            firstFrontOrientation = info.orientation;
+        }
+        if (name.size() > preferred.size() &&
+            name.compare(name.size() - preferred.size() - 1, std::string::npos, "/" + preferred) ==
+                    0) {
+            chosen = dev;
+            chosenName = name;
+            chosenBufMgmt = info.bufMgmt;
+            chosenOrientation = info.orientation;
+        }
+    }
+    if (chosen == nullptr) {
+        chosen = firstFront;
+        chosenName = firstFrontName;
+        chosenBufMgmt = firstFrontBufMgmt;
+        chosenOrientation = firstFrontOrientation;
+    }
+    if (chosen == nullptr) {
+        LOG(ERROR) << "No front camera offers YUV_420_888 " << mWidth << "x" << mHeight;
+        return false;
+    }
+    LOG(INFO) << "Using camera " << chosenName;
+    mDevice = chosen;
+    mBufMgmtVersion = chosenBufMgmt;
+    mSensorOrientation = chosenOrientation;
+    LOG(INFO) << "Sensor orientation " << chosenOrientation;
+    return true;
+}
+
+bool HidlProviderFrameSource::resolveVendorTag() {
+    ::android::hardware::hidl_vec<hidl_common::VendorTagSection> sections;
+    HidlStatus st = HidlStatus::INTERNAL_ERROR;
+    auto r = mProvider->getVendorTags(
+            [&st, &sections](
+                    HidlStatus s,
+                    const ::android::hardware::hidl_vec<hidl_common::VendorTagSection>& list) {
+                st = s;
+                sections = list;
+            });
+    if (r.isOk() && st == HidlStatus::OK) {
+        for (const auto& sec : sections) {
+            for (const auto& t : sec.tags) {
+                if (std::string(sec.sectionName.c_str()) == kFaceTagSection &&
+                    std::string(t.tagName.c_str()) == kFaceTagName) {
+                    gVendorTag.tag = t.tagId;
+                    gVendorTag.type = static_cast<int>(t.tagType);
+                    LOG(INFO) << "Vendor tag " << kFaceTagSection << "." << kFaceTagName << " = 0x"
+                              << std::hex << gVendorTag.tag;
+                    set_camera_metadata_vendor_ops(&gVendorOps);
+                    return true;
+                }
+            }
+        }
+    }
+    LOG(WARNING) << "The camera HAL does not list " << kFaceTagSection << "." << kFaceTagName
+                 << "; using the camera without it";
+    return false;
+}
+
+bool HidlProviderFrameSource::configureStreams(const hidl_dev34::Stream& stream,
+                                               const hidl_dev32::CameraMetadata& sessionParams,
+                                               HalStreamInfo* out) {
+    HidlStatus st = HidlStatus::INTERNAL_ERROR;
+    if (mSession35 != nullptr) {
+        hidl_dev35::StreamConfiguration cfg;
+        cfg.v3_4.streams.resize(1);
+        cfg.v3_4.streams[0] = stream;
+        cfg.v3_4.operationMode = hidl_dev32::StreamConfigurationMode::NORMAL_MODE;
+        cfg.v3_4.sessionParams = sessionParams;
+        cfg.streamConfigCounter = 1;
+        hidl_dev34::HalStreamConfiguration halCfg;
+        auto r = mSession35->configureStreams_3_5(
+                cfg, [&st, &halCfg](HidlStatus s, const hidl_dev34::HalStreamConfiguration& hc) {
+                    st = s;
+                    halCfg = hc;
+                });
+        if (!r.isOk() || st != HidlStatus::OK || halCfg.streams.size() != 1) {
+            LOG(ERROR) << "HIDL configureStreams_3_5 failed: status " << static_cast<int>(st);
+            return false;
+        }
+        const auto& hs = halCfg.streams[0].v3_3.v3_2;
+        out->id = hs.id;
+        out->overrideFormat = static_cast<int32_t>(hs.overrideFormat);
+        out->producerUsage = hs.producerUsage;
+        out->consumerUsage = hs.consumerUsage;
+        out->maxBuffers = hs.maxBuffers;
+        return true;
+    }
+    if (mSession34 != nullptr) {
+        hidl_dev34::StreamConfiguration cfg;
+        cfg.streams.resize(1);
+        cfg.streams[0] = stream;
+        cfg.operationMode = hidl_dev32::StreamConfigurationMode::NORMAL_MODE;
+        cfg.sessionParams = sessionParams;
+        hidl_dev34::HalStreamConfiguration halCfg;
+        auto r = mSession34->configureStreams_3_4(
+                cfg, [&st, &halCfg](HidlStatus s, const hidl_dev34::HalStreamConfiguration& hc) {
+                    st = s;
+                    halCfg = hc;
+                });
+        if (!r.isOk() || st != HidlStatus::OK || halCfg.streams.size() != 1) {
+            LOG(ERROR) << "HIDL configureStreams_3_4 failed: status " << static_cast<int>(st);
+            return false;
+        }
+        const auto& hs = halCfg.streams[0].v3_3.v3_2;
+        out->id = hs.id;
+        out->overrideFormat = static_cast<int32_t>(hs.overrideFormat);
+        out->producerUsage = hs.producerUsage;
+        out->consumerUsage = hs.consumerUsage;
+        out->maxBuffers = hs.maxBuffers;
+        return true;
+    }
+    if (mSession33 != nullptr) {
+        hidl_dev32::StreamConfiguration cfg;
+        cfg.streams.resize(1);
+        cfg.streams[0] = stream.v3_2;
+        cfg.operationMode = hidl_dev32::StreamConfigurationMode::NORMAL_MODE;
+        hidl_dev33::HalStreamConfiguration halCfg;
+        auto r = mSession33->configureStreams_3_3(
+                cfg, [&st, &halCfg](HidlStatus s, const hidl_dev33::HalStreamConfiguration& hc) {
+                    st = s;
+                    halCfg = hc;
+                });
+        if (!r.isOk() || st != HidlStatus::OK || halCfg.streams.size() != 1) {
+            LOG(ERROR) << "HIDL configureStreams_3_3 failed: status " << static_cast<int>(st);
+            return false;
+        }
+        const auto& hs = halCfg.streams[0].v3_2;
+        out->id = hs.id;
+        out->overrideFormat = static_cast<int32_t>(hs.overrideFormat);
+        out->producerUsage = hs.producerUsage;
+        out->consumerUsage = hs.consumerUsage;
+        out->maxBuffers = hs.maxBuffers;
+        return true;
+    }
+    hidl_dev32::StreamConfiguration cfg;
+    cfg.streams.resize(1);
+    cfg.streams[0] = stream.v3_2;
+    cfg.operationMode = hidl_dev32::StreamConfigurationMode::NORMAL_MODE;
+    hidl_dev32::HalStreamConfiguration halCfg;
+    auto r = mSession32->configureStreams(
+            cfg, [&st, &halCfg](HidlStatus s, const hidl_dev32::HalStreamConfiguration& hc) {
+                st = s;
+                halCfg = hc;
+            });
+    if (!r.isOk() || st != HidlStatus::OK || halCfg.streams.size() != 1) {
+        LOG(ERROR) << "HIDL configureStreams failed: status " << static_cast<int>(st);
+        return false;
+    }
+    const auto& hs = halCfg.streams[0];
+    out->id = hs.id;
+    out->overrideFormat = static_cast<int32_t>(hs.overrideFormat);
+    out->producerUsage = hs.producerUsage;
+    out->consumerUsage = hs.consumerUsage;
+    out->maxBuffers = hs.maxBuffers;
+    return true;
+}
+
+bool HidlProviderFrameSource::allocateBuffers(const HalStreamInfo& hs) {
+    if (hs.overrideFormat != kYuv420888) {
+        LOG(ERROR) << "HAL overrides the format to " << hs.overrideFormat
+                   << "; only YUV_420_888 is handled";
+        return false;
+    }
+    // HIDL_DEVICE_3_5 (0) means the HAL supports the 3.5 buffer manager; use it
+    // like cameraserver does. "vendor.face.motorola.camera_hal_bufmgr" = 0/1
+    // forces a mode for experiments.
+    mHalBufferManager = mBufMgmtVersion == 0;
+    const int forced = debugInt("vendor.face.motorola.camera_hal_bufmgr", -1);
+    if (forced == 0 || forced == 1) mHalBufferManager = forced == 1;
+    mMaxBuffers = hs.maxBuffers;
+    LOG(INFO) << "Buffer management: version=" << mBufMgmtVersion << " => "
+              << (mHalBufferManager ? "HAL managed" : "client managed");
+    LOG(INFO) << "HalStream: id=" << hs.id << " overrideFormat=0x" << std::hex << hs.overrideFormat
+              << " producerUsage=0x" << hs.producerUsage << " consumerUsage=0x" << hs.consumerUsage
+              << std::dec << " maxBuffers=" << hs.maxBuffers;
+    const int count = std::clamp(static_cast<int>(hs.maxBuffers), kMinBuffers,
+                                 mHalBufferManager ? kMaxBuffersHalManaged : kMaxBuffers);
+    const uint64_t usage =
+            hs.producerUsage | hs.consumerUsage | AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN;
+    LOG(INFO) << "Stream: " << count << " buffers, usage 0x" << std::hex << usage;
+
+    mBuffers.assign(count, nullptr);
+    mPool.reset(count);
+    for (int i = 0; i < count; i++) {
+        AHardwareBuffer_Desc desc{};
+        desc.width = mWidth;
+        desc.height = mHeight;
+        desc.layers = 1;
+        desc.format = AHARDWAREBUFFER_FORMAT_Y8Cb8Cr8_420;
+        desc.usage = usage;
+        if (AHardwareBuffer_allocate(&desc, &mBuffers[i]) != 0) {
+            LOG(ERROR) << "AHardwareBuffer_allocate failed (usage 0x" << std::hex << usage << ")";
+            return false;
+        }
+    }
+    return true;
+}
+
+bool HidlProviderFrameSource::openAndConfigure() {
+    if (mUseVendorTag) mUseVendorTag = resolveVendorTag();
+
+    mDeviceCallback = new DeviceCallback(this);
+    ::android::sp<hidl_dev32::ICameraDeviceCallback> callback = mDeviceCallback;
+    ::android::sp<hidl_dev32::ICameraDeviceSession> session;
+    HidlStatus st = HidlStatus::INTERNAL_ERROR;
+    auto r = mDevice->open(
+            callback, [&st, &session](HidlStatus s,
+                                      const ::android::sp<hidl_dev32::ICameraDeviceSession>& sess) {
+                st = s;
+                session = sess;
+            });
+    if (!r.isOk() || st != HidlStatus::OK || session == nullptr) {
+        LOG(ERROR) << "HIDL open() failed: status " << static_cast<int>(st);
+        return false;
+    }
+    mSession32 = session;
+    auto c33 = hidl_dev33::ICameraDeviceSession::castFrom(session);
+    if (c33.isOk()) mSession33 = c33;
+    auto c34 = hidl_dev34::ICameraDeviceSession::castFrom(session);
+    if (c34.isOk()) mSession34 = c34;
+    auto c35 = hidl_dev35::ICameraDeviceSession::castFrom(session);
+    if (c35.isOk()) mSession35 = c35;
+    LOG(INFO) << "HIDL session: 3.3=" << (mSession33 != nullptr)
+              << " 3.4=" << (mSession34 != nullptr) << " 3.5=" << (mSession35 != nullptr);
+
+    hidl_dev32::CameraMetadata tmpl;
+    st = HidlStatus::INTERNAL_ERROR;
+    r = mSession32->constructDefaultRequestSettings(
+            hidl_dev32::RequestTemplate::PREVIEW,
+            [&st, &tmpl](HidlStatus s, const hidl_dev32::CameraMetadata& md) {
+                st = s;
+                tmpl = md;
+            });
+    if (!r.isOk() || st != HidlStatus::OK) {
+        LOG(ERROR) << "HIDL constructDefaultRequestSettings(PREVIEW) failed: status "
+                   << static_cast<int>(st);
+        return false;
+    }
+    LOG(INFO) << "PREVIEW template: " << tmpl.size() << " bytes";
+
+    hidl_dev32::CameraMetadata sessionParams;  // stays empty when the tag is switched off
+    if (mUseVendorTag && !sessionParamsFromTemplate(tmpl, gVendorTag.tag, &sessionParams)) {
+        return false;
+    }
+    LOG(INFO) << "Session parameters: " << sessionParams.size() << " bytes";
+
+    hidl_dev34::Stream stream;
+    stream.v3_2.id = kStreamId;
+    stream.v3_2.streamType = hidl_dev32::StreamType::OUTPUT;
+    stream.v3_2.width = mWidth;
+    stream.v3_2.height = mHeight;
+    stream.v3_2.format = hidl_gfx::PixelFormat::YCBCR_420_888;
+    stream.v3_2.usage = static_cast<uint64_t>(AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN);
+    stream.v3_2.dataSpace = static_cast<int32_t>(hidl_gfx::Dataspace::UNKNOWN);
+    stream.v3_2.rotation = hidl_dev32::StreamRotation::ROTATION_0;
+    stream.physicalCameraId = "";
+    stream.bufferSize = 0;
+
+    HalStreamInfo halStream;
+    if (!configureStreams(stream, sessionParams, &halStream)) return false;
+    if (!allocateBuffers(halStream)) return false;
+
+    // The HAL may deliver result metadata through a FMQ; it has to be drained.
+    auto qr = mSession32->getCaptureResultMetadataQueue(
+            [this](const ::android::hardware::MQDescriptorSync<uint8_t>& desc) {
+                auto queue = std::make_unique<HidlResultMQ>(desc, false /* resetPointers */);
+                if (queue->isValid()) mResultQueue = std::move(queue);
+            });
+    if (!qr.isOk()) LOG(WARNING) << "HIDL getCaptureResultMetadataQueue failed";
+
+    if (!mUseVendorTag) {
+        mSettings = tmpl;
+        return true;
+    }
+    return withFaceUnlockTag(&tmpl, gVendorTag.tag, &mSettings);
+}
+
+bool HidlProviderFrameSource::start(Callback callback) {
+    if (mStarted) return false;
+    mConsumer = std::move(callback);
+    mWidth = debugInt("vendor.face.motorola.camera_width", kDefaultWidth);
+    mHeight = debugInt("vendor.face.motorola.camera_height", kDefaultHeight);
+    mUseVendorTag = debugBool("vendor.face.motorola.camera_vendor_tag", true);
+    mGaveUp = false;
+    mConsecutiveErrors = 0;
+    LOG(INFO) << "HIDL camera setup: " << mWidth << "x" << mHeight
+              << " vendor_tag=" << mUseVendorTag;
+    if (!connectProvider() || !selectCamera() || !openAndConfigure()) {
+        stop();
+        return false;
+    }
+    {
+        std::lock_guard lock(mMutex);
+        mRunning = true;
+        mStarted = true;
+    }
+    mSubmitter = std::thread([this] { submitLoop(); });
+    return true;
+}
+
+void HidlProviderFrameSource::submitLoop() {
+    int failures = 0;
+    while (true) {
+        int slot = -1;  // stays -1 when the HAL owns the buffers
+        {
+            std::unique_lock lock(mMutex);
+            mCv.wait(lock, [this] {
+                if (!mRunning || mGaveUp) return true;
+                return mHalBufferManager ? mInflight < kHalManagedInflight : mPool.freeCount() > 0;
+            });
+            if (!mRunning) return;
+            if (mGaveUp) {
+                LOG(ERROR) << "Camera keeps failing; no more requests are submitted";
+                return;
+            }
+            if (!mHalBufferManager) slot = mPool.acquire();
+            mInflight++;
+        }
+
+        const uint32_t frame = mFrameNumber++;
+        {
+            // Remember the request: results identify it by frame number (and, when the
+            // client owns the buffers, that is also how the slot is found again).
+            std::lock_guard lock(mMutex);
+            mFrameSlots[frame] = slot;
+        }
+
+        ::android::hardware::hidl_vec<hidl_dev34::CaptureRequest> requests34;
+        ::android::hardware::hidl_vec<hidl_dev32::CaptureRequest> requests32;
+        hidl_dev32::CaptureRequest* req = nullptr;
+        if (mSession34 != nullptr) {
+            requests34.resize(1);
+            req = &requests34[0].v3_2;
+        } else {
+            requests32.resize(1);
+            req = &requests32[0];
+        }
+        req->frameNumber = frame;
+        req->fmqSettingsSize = 0;
+        // Settings are sent once; an empty request reuses the previous settings.
+        if (!mSettingsSent) req->settings = mSettings;
+        req->inputBuffer.streamId = -1;
+        req->inputBuffer.bufferId = 0;
+        req->inputBuffer.buffer = nullptr;
+        req->inputBuffer.status = hidl_dev32::BufferStatus::OK;
+
+        req->outputBuffers.resize(1);
+        hidl_dev32::StreamBuffer& out = req->outputBuffers[0];
+        out.streamId = kStreamId;
+        out.status = hidl_dev32::BufferStatus::OK;
+        if (mHalBufferManager) {
+            // HAL managed stream: the request carries no buffer (bufferId 0, empty
+            // handle); the HAL asks for one through requestStreamBuffers().
+            out.bufferId = 0;
+        } else {
+            out.bufferId = static_cast<uint64_t>(slot + 1);  // 0 means "no buffer"
+            if (mPool.needsHandle(slot)) {  // first use of this buffer: id + handle
+                out.buffer = AHardwareBuffer_getNativeHandle(mBuffers[slot]);
+            }
+        }
+
+        HidlStatus st = HidlStatus::INTERNAL_ERROR;
+        uint32_t processed = 0;
+        ::android::hardware::Return<void> r;
+        ::android::hardware::hidl_vec<hidl_dev32::BufferCache> caches;
+        if (mSession34 != nullptr) {
+            r = mSession34->processCaptureRequest_3_4(requests34, caches,
+                                                      [&st, &processed](HidlStatus s, uint32_t n) {
+                                                          st = s;
+                                                          processed = n;
+                                                      });
+        } else {
+            r = mSession32->processCaptureRequest(requests32, caches,
+                                                  [&st, &processed](HidlStatus s, uint32_t n) {
+                                                      st = s;
+                                                      processed = n;
+                                                  });
+        }
+        if (!r.isOk() || st != HidlStatus::OK || processed != 1) {
+            LOG(ERROR) << "HIDL processCaptureRequest failed: status " << static_cast<int>(st)
+                       << " processed=" << processed;
+            {
+                std::lock_guard lock(mMutex);
+                mFrameSlots.erase(frame);
+                mInflight--;
+                if (slot >= 0) mPool.release(slot);
+                mCv.notify_all();
+            }
+            if (++failures >= kMaxSubmitFailures) {
+                LOG(ERROR) << "Giving up on the camera";
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            continue;
+        }
+        failures = 0;
+        mSettingsSent = true;
+        if (slot >= 0) {
+            std::lock_guard lock(mMutex);
+            mPool.markHandleSent(slot);
+        }
+    }
+}
+
+void HidlProviderFrameSource::giveUp() {
+    std::lock_guard lock(mMutex);
+    mGaveUp = true;
+    mCv.notify_all();
+}
+
+void HidlProviderFrameSource::onResult(const hidl_dev32::CaptureResult& result) {
+    if (result.fmqResultSize > 0 && mResultQueue != nullptr) {
+        std::vector<uint8_t> discard(static_cast<size_t>(result.fmqResultSize));
+        mResultQueue->read(discard.data(), discard.size());
+    }
+    for (const hidl_dev32::StreamBuffer& sb : result.outputBuffers) {
+        if (sb.streamId != kStreamId) continue;
+
+        int slot = -1;
+        bool running, pending = false;
+        {
+            std::lock_guard lock(mMutex);
+            running = mRunning;
+            auto it = mFrameSlots.find(result.frameNumber);
+            if (it != mFrameSlots.end()) {
+                pending = true;
+                slot = it->second;  // client managed: the slot sent with the request
+                mFrameSlots.erase(it);
+            }
+        }
+        if (mHalBufferManager) {
+            // HAL managed: the buffer is the one this client handed out through
+            // requestStreamBuffers; its bufferId comes back (0 = the HAL never got one).
+            slot = mPool.slotOf(static_cast<int64_t>(sb.bufferId));
+        }
+        // (Client managed, the bufferId of a result may legitimately be 0: the contract
+        // identifies the buffer by frame number + stream id there.)
+        if (!pending) {
+            LOG(ERROR) << "Result for frame " << result.frameNumber << " has no pending request";
+        }
+
+        const bool ok = sb.status == hidl_dev32::BufferStatus::OK;
+        if (ok) {
+            mConsecutiveErrors = 0;
+        } else if (running) {  // errors while stopping (flush) are expected
+            const int n = ++mConsecutiveErrors;
+            if (n <= 5 || n % 50 == 0) {
+                LOG(ERROR) << "Buffer for frame " << result.frameNumber
+                           << " returned with an error (" << n << " in a row)";
+            }
+            if (n >= kMaxConsecutiveErrors) giveUp();
+        }
+        if (slot >= 0 && running && ok) deliver(slot, sb.releaseFence);
+        if (slot >= 0) releaseSlot(slot);
+        if (pending) completeFrame(result.frameNumber);
+    }
+}
+
+hidl_dev35::BufferRequestStatus HidlProviderFrameSource::handleBufferRequests(
+        const ::android::hardware::hidl_vec<hidl_dev35::BufferRequest>& reqs,
+        ::android::hardware::hidl_vec<hidl_dev35::StreamBufferRet>* rets) {
+    std::lock_guard lock(mMutex);
+    if (!mHalBufferManager) return hidl_dev35::BufferRequestStatus::FAILED_ILLEGAL_ARGUMENTS;
+    if (!mRunning) return hidl_dev35::BufferRequestStatus::FAILED_UNKNOWN;  // stopping
+    for (const hidl_dev35::BufferRequest& r : reqs) {
+        if (r.streamId != kStreamId || r.numBuffersRequested == 0) {
+            LOG(ERROR) << "Illegal buffer request: stream " << r.streamId << " x "
+                       << r.numBuffersRequested;
+            return hidl_dev35::BufferRequestStatus::FAILED_ILLEGAL_ARGUMENTS;
+        }
+    }
+
+    rets->resize(reqs.size());
+    bool all = true, any = false;
+    for (size_t i = 0; i < reqs.size(); i++) {
+        const hidl_dev35::BufferRequest& r = reqs[i];
+        hidl_dev35::StreamBufferRet& ret = (*rets)[i];
+        ret.streamId = r.streamId;
+
+        if (static_cast<int64_t>(mPool.outstanding()) + r.numBuffersRequested > mMaxBuffers) {
+            ret.val.error(hidl_dev35::StreamBufferRequestError::MAX_BUFFER_EXCEEDED);
+            all = false;
+            continue;
+        }
+        if (mPool.freeCount() < static_cast<size_t>(r.numBuffersRequested)) {
+            ret.val.error(hidl_dev35::StreamBufferRequestError::NO_BUFFER_AVAILABLE);
+            all = false;
+            continue;
+        }
+
+        ::android::hardware::hidl_vec<hidl_dev32::StreamBuffer> out;
+        out.resize(r.numBuffersRequested);
+        for (uint32_t k = 0; k < r.numBuffersRequested; k++) {
+            const int slot = mPool.acquire();
+            hidl_dev32::StreamBuffer& sb = out[k];
+            sb.streamId = r.streamId;
+            sb.bufferId = static_cast<uint64_t>(motoface::BufferPool::idOf(slot));
+            sb.status = hidl_dev32::BufferStatus::OK;
+            if (mPool.needsHandle(slot)) {
+                // First time this buffer goes to the HAL: id + handle. Afterwards only
+                // the id, with an empty handle (the HAL keeps the id -> buffer map).
+                sb.buffer = AHardwareBuffer_getNativeHandle(mBuffers[slot]);
+                mPool.markHandleSent(slot);
+            }
+        }
+        ret.val.buffers(std::move(out));
+        any = true;
+    }
+    return all ? hidl_dev35::BufferRequestStatus::OK
+               : (any ? hidl_dev35::BufferRequestStatus::FAILED_PARTIAL
+                      : hidl_dev35::BufferRequestStatus::FAILED_UNKNOWN);
+}
+
+// Buffers the HAL hands back unused (flush, stream teardown).
+void HidlProviderFrameSource::handleReturnedBuffers(
+        const ::android::hardware::hidl_vec<hidl_dev32::StreamBuffer>& buffers) {
+    for (const hidl_dev32::StreamBuffer& sb : buffers) {
+        int slot;
+        {
+            std::lock_guard lock(mMutex);
+            slot = mPool.slotOf(static_cast<int64_t>(sb.bufferId));
+        }
+        if (slot >= 0) releaseSlot(slot);
+    }
+}
+
+void HidlProviderFrameSource::deliver(int slot, const ::android::hardware::hidl_handle& fence) {
+    if (!waitFence(fence)) {
+        LOG(WARNING) << "Buffer fence did not signal";
+        return;
+    }
+    AHardwareBuffer* buffer = mBuffers[slot];
+    AHardwareBuffer_Planes planes{};
+    if (AHardwareBuffer_lockPlanes(buffer, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, -1, nullptr,
+                                   &planes) != 0) {
+        LOG(ERROR) << "lockPlanes failed";
+        return;
+    }
+    motoface::Nv21Frame frame;
+    bool ok = false;
+    if (planes.planeCount >= 3) {
+        auto make = [&](int i, int rows, int cols) {
+            motoface::YuvPlane p;
+            p.data = static_cast<const uint8_t*>(planes.planes[i].data);
+            p.rowStride = static_cast<int>(planes.planes[i].rowStride);
+            p.pixelStride = static_cast<int>(planes.planes[i].pixelStride);
+            p.size = static_cast<size_t>(rows - 1) * p.rowStride +
+                     static_cast<size_t>(cols - 1) * p.pixelStride + 1;
+            return p;
+        };
+        ok = motoface::yuv420ToNv21(make(0, mHeight, mWidth), make(1, mHeight / 2, mWidth / 2),
+                                    make(2, mHeight / 2, mWidth / 2), mWidth, mHeight, &frame);
+    } else {
+        LOG(ERROR) << "Unexpected plane count " << planes.planeCount;
+    }
+    AHardwareBuffer_unlock(buffer, nullptr);
+    if (!ok) return;
+    frame.timestampNs = std::chrono::steady_clock::now().time_since_epoch().count();
+    // For the preview only; ArcSoft still gets the raw frame. Only front cameras are
+    // selected, and a front preview is mirrored.
+    frame.rotationDegrees = mSensorOrientation;
+    frame.mirrored = true;
+    if (mDelivered++ == 0) {
+        LOG(INFO) << "First HIDL frame delivered: " << frame.width << "x" << frame.height;
+    }
+    mConsumer(std::move(frame));
+}
+
+void HidlProviderFrameSource::releaseSlot(int slot) {
+    std::lock_guard lock(mMutex);
+    if (mPool.release(slot)) mCv.notify_all();  // refuses a slot that is already free
+}
+
+// A request is finished once its output buffer came back, whatever its status.
+void HidlProviderFrameSource::completeFrame(uint32_t) {
+    std::lock_guard lock(mMutex);
+    if (mInflight > 0) mInflight--;
+    mCv.notify_all();
+}
+
+void HidlProviderFrameSource::stop() {
+    {
+        std::lock_guard lock(mMutex);
+        mRunning = false;
+        mCv.notify_all();
+    }
+    if (mSubmitter.joinable()) mSubmitter.join();
+
+    if (mSession32 != nullptr) {
+        auto fr = mSession32->flush();
+        if (!fr.isOk() || fr.withDefault(HidlStatus::INTERNAL_ERROR) != HidlStatus::OK) {
+            LOG(WARNING) << "HIDL flush failed";
+        }
+        {
+            std::unique_lock lock(mMutex);
+            mCv.wait_for(lock, std::chrono::milliseconds(kInflightDrainMs),
+                         [this] { return mInflight == 0; });
+        }
+        mSession32->close();
+    }
+    if (mDeviceCallback != nullptr) mDeviceCallback->detach();
+
+    mResultQueue.reset();
+    mSession35.clear();
+    mSession34.clear();
+    mSession33.clear();
+    mSession32.clear();
+    mDevice.clear();
+    mProvider.clear();
+    mDeviceCallback.clear();
+    for (AHardwareBuffer* b : mBuffers) {
+        if (b != nullptr) AHardwareBuffer_release(b);
+    }
+    mBuffers.clear();
+    mPool.reset(0);
+    mHalBufferManager = false;
+    mBufMgmtVersion = -1;
+    mMaxBuffers = 0;
+    mInflight = 0;
+    mFrameSlots.clear();
+    mDelivered = 0;
+    mStarted = false;
+    mSettingsSent = false;
+}
+
+// True when an AIDL camera provider instance is declared and running. The HIDL
+// provider is the fallback on devices that only ship provider@2.4.
+bool hasAidlCameraProvider() {
+    const std::string name = debugString("vendor.face.motorola.camera_provider", "");
+    if (!name.empty()) {
+        ndk::SpAIBinder binder(AServiceManager_checkService(name.c_str()));
+        return binder.get() != nullptr;
+    }
+    Collector c;
+    AServiceManager_forEachDeclaredInstance(ICameraProvider::descriptor, &c, collectInstance);
+    for (const std::string& inst : c.instances) {
+        if (inst.rfind("external", 0) == 0) continue;
+        const std::string candidate = std::string(ICameraProvider::descriptor) + "/" + inst;
+        ndk::SpAIBinder binder(AServiceManager_checkService(candidate.c_str()));
+        if (binder.get() != nullptr) return true;
+    }
+    return false;
+}
+
 std::unique_ptr<FrameSource> createProviderFrameSource() {
+    if (!hasAidlCameraProvider()) return nullptr;
     return std::make_unique<ProviderFrameSource>();
+}
+
+std::unique_ptr<FrameSource> createHidlProviderFrameSource() {
+    return std::make_unique<HidlProviderFrameSource>();
 }
 
 }  // namespace aidl::android::hardware::biometrics::face

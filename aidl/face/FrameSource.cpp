@@ -100,7 +100,14 @@ std::unique_ptr<FrameSource> createFrameSource() {
     if (debugString("vendor.face.motorola.frame_source", "") == "dir") {
         return std::make_unique<DirectoryFrameSource>();
     }
-    return createProviderFrameSource();
+    // AIDL camera provider (rtwo and newer) or HIDL provider@2.4 (dubai and the
+    // other sm7325 phones). "vendor.face.motorola.camera_backend" = aidl/hidl
+    // forces one for experiments.
+    const std::string backend = debugString("vendor.face.motorola.camera_backend", "auto");
+    if (backend == "hidl") return createHidlProviderFrameSource();
+    if (backend == "aidl") return createProviderFrameSource();
+    if (auto aidl = createProviderFrameSource()) return aidl;
+    return createHidlProviderFrameSource();
 }
 
 }  // namespace aidl::android::hardware::biometrics::face
