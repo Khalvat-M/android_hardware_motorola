@@ -24,16 +24,17 @@ int main(int argc, char** argv) {
     ModemIds modem = fetchModemIds();
 
     DeviceInfo expected = {
-            .brand = GetProperty("ro.product.brand", "ro.product.brand unavailable"),
-            .device = GetProperty("ro.product.device", "ro.product.device unavailable"),
-            .product = GetProperty("ro.product.name", "ro.product.name unavailable"),
+            .brand = GetProperty("ro.product.vendor.brand", "ro.product.vendor.brand unavailable"),
+            .device =
+                    GetProperty("ro.product.vendor.device", "ro.product.vendor.device unavailable"),
+            .product = GetProperty("ro.product.vendor.name", "ro.product.vendor.name unavailable"),
             .serial = argv[1],
             .imei = modem.imei,
             .imei2 = modem.imei2,
             .meid = modem.meid,
-            .manufacturer =
-                    GetProperty("ro.product.manufacturer", "ro.product.manufacturer unavailable"),
-            .model = GetProperty("ro.product.model", "ro.product.model unavailable"),
+            .manufacturer = GetProperty("ro.product.vendor.manufacturer",
+                                        "ro.product.vendor.manufacturer unavailable"),
+            .model = GetProperty("ro.product.vendor.device", "ro.product.vendor.device unavailable"),
     };
     LOG(INFO) << "Device info:\n" << expected.format();
 
